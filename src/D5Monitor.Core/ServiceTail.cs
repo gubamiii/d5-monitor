@@ -41,6 +41,8 @@ internal sealed class ServiceTail : IDisposable
     DateTimeOffset? _since;
     bool _observed;
     string? _id;
+    string? _mailKey;
+    bool _mailConflict;
     public bool ChangedAccount { get; private set; }
     public bool Decision { get; private set; }
     public bool CaughtUp { get; private set; }
@@ -54,7 +56,15 @@ internal sealed class ServiceTail : IDisposable
         {
             if (Decision && _id != id) ChangedAccount = true;
             Decision = true;
-            if (id != null && id == _id) return;
+            var mail = id == null ? null : _parser.ConfirmedMailKey;
+            if (id != null && id == _id)
+            {
+                if (mail != null && _mailKey != null && mail != _mailKey) _mailConflict = true;
+                _mailKey ??= mail;
+                return;
+            }
+            _mailKey = mail;
+            _mailConflict = false;
             _id = id;
             _since = id != null ? (when ?? _now) : null;
             _observed = !when.HasValue;
@@ -144,7 +154,8 @@ internal sealed class ServiceTail : IDisposable
         return new(path, _identity, _offset, _process.Pid, _process.Started, _parser.Installer,
             safe ? _id : null, safe ? _since : null, _observed, _parser.Successes, _parser.Failures,
             _parser.Attempts, _parser.Messages, _parser.MailSeen, _parser.Confirmations,
-            _parser.VerifiedPid, pending, _fingerprint, safe && _parser.SignedOut, _parser.Exits);
+            _parser.VerifiedPid, pending, _fingerprint, safe && _parser.SignedOut, _parser.Exits)
+        { MailKey = safe ? _mailKey : null, MailConflict = safe && _mailConflict };
     }
     public void Dispose() => _partial.Clear();
 }

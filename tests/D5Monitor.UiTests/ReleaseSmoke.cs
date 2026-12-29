@@ -200,34 +200,60 @@ internal static partial class ReleaseSmoke
         Wait("Uncertain session removes the busy row but cannot free an account", () =>
             Named(child,"Нет подтверждения") != null && Named(child,"Занят") == null &&
             Named(child,"Не используется на этом ПК") == null);
+        File.AppendAllText(log,
+            $"LoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugstr\nusername: \"render10@example.invalid\"\nreponsedata: {json}\n"+
+            "LoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success\n");
+        Wait("Same ID verifies again with a mailbox", () => Named(child,"Занят") != null);
+        Invoke(Find(child,"AddMail")!);
+        Wait("Existing named ID offers direct mail entry", () => Find(child,"MailInput") != null);
+        ((ValuePattern)Find(child,"MailInput")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue("render10@example.invalid");
+        Invoke(Find(child,"AddAddresses")!);
+        Wait("Changing a manual key requires confirmation", () => Find(child,"Confirm")?.Current.Name == "Связать" &&
+            SettingsStore.ReadCatalog(p.AccountsFile).Accounts.Single().Key == "render-01");
+        Invoke(Find(child,"Confirm")!);
+        Wait("Linking the verified mailbox retains the user's prior ID and name exactly once", () =>
+            SettingsStore.ReadCatalog(p.AccountsFile).Accounts is [{D5Id:"92345826",Name:accountName} known] &&
+            MailCatalog.IsMailKey(known.Key) && Named(child,accountName) != null && Named(child,"Занят") != null);
         End(child);
     }
-    static void SharedInstances()
+    static void SharedInstances(bool byMail = false)
     {
+        string work = Directory.CreateDirectory(Path.Combine(Root, byMail ? "По адресу" : "По ID")).FullName;
+        const string address = "render31@example.invalid";
+        var team = MailCatalog.Prepare(AccountList.Empty, address + "\nrender32@example.invalid").Result;
+        var activeKey = byMail ? team.Accounts[0].Key : "a";
         var a = Profile.New(Mode.Shared); var b = Profile.New(Mode.Shared);
         var expected = new List<Computer>{ new(a.Installation, "Макет 1"), new(b.Installation, "Макет 2") };
         using var self = Process.GetCurrentProcess();
-        string exchange = Path.Combine(Root, "Статусы");
+        string exchange = Path.Combine(work, "Статусы");
         string SetUp(Profile p, int index)
         {
             p.Employee = index == 1 ? "Мира" : "Данил";
             p.PC = expected[index-1].Name;
             p.Expected = expected;
             p.EverySeconds = 1; p.TimeoutSeconds = 4;
-            p.Root = Path.Combine(Root, "Профиль " + index);
+            p.Root = Path.Combine(work, "Профиль " + index);
             p.Render = Environment.ProcessPath!;
-            p.Launcher = Path.Combine(Root,"Фон", "test-launcher.exe");
+            p.Launcher = Path.Combine(work,"Фон", "test-launcher.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(p.Launcher)!);
             File.WriteAllBytes(p.Launcher, []);
             p.Overrides[Place.Exchange] = exchange;
-            string source = Directory.CreateDirectory(Path.Combine(Root,"Журналы " + index)).FullName;
+            string source = Directory.CreateDirectory(Path.Combine(work,"Журналы " + index)).FullName;
             p.Logs = [source];
             string json = System.Text.Json.JsonSerializer.Serialize("{\"code\":0,\"success\":true,\"data\":{\"userId\":8671234,\"extra\":\"FICT_TOKEN\"}}");
             File.WriteAllText(Path.Combine(source, $"service_{self.StartTime:yyyyMMdd-HHmmss}.{self.Id}.log"),
                 $"MiniDumper::MiniDumper] pid : {self.Id}\nLoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugonly\n"+
+                (byMail ? $"username: \"{address}\"\n" : "") +
                 $"reponsedata: {json}\nLoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success\n");
-            string pointer = Path.Combine(Root, $"проба{index}.pointer.json");
-            SettingsStore.Commit(SettingsStore.Prepare(p,pointer,null,initial:new(1,[new("a","А","8671234"),new("b","Б","9000012")])),true);
+            string pointer = Path.Combine(work, $"проба{index}.pointer.json");
+            if (byMail && index == 1)
+            {
+                var file = Path.Combine(work,"team.json");
+                MailCatalog.Export(p,team,file);
+                p.ReadOnlyCatalog = file;
+            }
+            AccountList catalog = byMail ? team : new(1,[new("a","А","8671234"),new("b","Б","9000012")]);
+            SettingsStore.Commit(SettingsStore.Prepare(p,pointer,null,initial:catalog),true);
             return pointer;
         }
         string first = SetUp(a,1), second = SetUp(b,2);
@@ -235,7 +261,11 @@ internal static partial class ReleaseSmoke
         string FileFor(Profile p) => Path.Combine(exchange, new NodeId(p.Installation,self.SessionId).FileName);
         Pulse Read(Profile p) => JsonFile.Read<Pulse>(FileFor(p));
         Wait("Two published EXEs, two profiles, two independent files", () =>
-            File.Exists(FileFor(a)) && File.Exists(FileFor(b)) && new[] { a,b }.All(p => Read(p).Active.Single().Key == "a"));
+            File.Exists(FileFor(a)) && File.Exists(FileFor(b)) && new[] { a,b }.All(p => Read(p).Active.Single().Key == activeKey));
+        if (byMail)
+            Wait("Both stations recognize mail logins, only the editable list learns the numeric ID", () =>
+                SettingsStore.ReadCatalog(a.AccountsFile).Accounts[0].D5Id == "" &&
+                SettingsStore.ReadCatalog(b.AccountsFile).Accounts[0].D5Id == "8671234");
         Wait("Both processes read the peer and detect conflict", () =>
         {
             return new[] { a,b }.All(profile =>
@@ -248,9 +278,9 @@ internal static partial class ReleaseSmoke
                 return board.Rows.Count(r => r.Kind == Availability.Conflict) == 2;
             });
         });
-        Wait("No numeric D5 ID, token or source path in exchange", () =>
+        Wait("No address, display name, numeric D5 ID, token or source path in exchange", () =>
             Directory.EnumerateFiles(exchange, "*.json").Select(File.ReadAllText).All(t =>
-                !t.Contains("8671234") && !t.Contains("FICT_TOKEN") && !t.Contains(":\\\\")));
+                !t.Contains('@') && !t.Contains("render31") && !t.Contains("8671234") && !t.Contains("FICT_TOKEN") && !t.Contains(":\\\\")));
         End(pb);
         var old = Read(b);
         Wait("Peer lost while editor stays open, last busy still cached", () =>
@@ -277,7 +307,9 @@ internal static partial class ReleaseSmoke
             DemoStart();
             PortableAndRecovery();
             FirstBinding();
+            EnterMail();
             SharedInstances();
+            SharedInstances(byMail:true);
             Console.WriteLine("Release smoke tests passed"); return 0;
         }
         catch (Exception e) { Console.WriteLine(e); return 1; }

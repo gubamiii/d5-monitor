@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace D5Monitor;
 
-internal enum Pick { Directory, Exe, LogOrFolder, Json, Save }
+internal enum Pick { Directory, Exe, LogOrFolder, Json, Save, Team }
 
 internal sealed class Picker : ThemedWindow
 {
@@ -23,23 +23,27 @@ internal sealed class Picker : ThemedWindow
         public override string ToString() => Folder ? "[ Папка ]    " + Name : "                     " + Name;
     }
     Picker(Window owner, Profile p, string initial, Pick kind, ShareGrant? approved) :
-        base(kind == Pick.Save ? "Сохранить как…" : "Обзор", 720, 548)
+        base(kind is Pick.Save or Pick.Team ? "Сохранить как…" : "Обзор", 720, 548)
     {
         Owner = owner;
         _profile = p;
         _allowNetwork = p.Shared && kind == Pick.Directory ? approved : null;
         _kind = kind;
         _address = Field(initial, "Открыть папку");
-        _name = Field("D5Monitor-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".json", "Имя отчёта");
+        bool saving = kind is Pick.Save or Pick.Team;
+        var prefix = kind == Pick.Team ? "D5Monitor-team-" : "D5Monitor-";
+        _name = Field(prefix + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".json",
+            kind == Pick.Team ? "Имя списка" : "Имя отчёта");
         var what = kind switch
         {
             Pick.Exe => "Файл программы  ·  EXE",
             Pick.Json => "Файл данных  ·  JSON",
             Pick.LogOrFolder => "Папка журналов или отдельный LOG",
             Pick.Save => "Сохранить как…",
+            Pick.Team => "Список для команды",
             _ => "Выбор папки"
         };
-        _ok = Btn(kind == Pick.Save ? "Сохранить" : "Выбрать", async () => await Accept(), "Primary");
+        _ok = Btn(saving ? "Сохранить" : "Выбрать", async () => await Accept(), "Primary");
         var up = Small("Выше", async () =>
         {
             if (_folder.Length > 0 && Path.GetDirectoryName(_folder) is string parent) await Go(parent);
@@ -49,7 +53,7 @@ internal sealed class Picker : ThemedWindow
         _entries.MouseDoubleClick += async (_, _) => await Visit();
         _entries.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await Visit(); } };
         var actions = Row(Btn("Отмена", Close, "Quiet"), _ok);
-        var foot = Stack(Under(_error, 6), Under(Pair(kind == Pick.Save ? _name :
+        var foot = Stack(Under(_error, 6), Under(Pair(saving ? _name :
             Hint(kind == Pick.LogOrFolder || kind == Pick.Directory ? "Двойной щелчок открывает папку." : "Выберите файл из списка."), actions)));
         Content = new Border { Padding = new(22), Child = Layout(
             Stack(Txt(what, 20, "Ink", true), Under(_drives), Under(address, 8)), Under(_entries), foot) };
@@ -109,7 +113,7 @@ internal sealed class Picker : ThemedWindow
     bool Matches(string name) => _kind switch
     {
         Pick.Exe => name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase),
-        Pick.Json or Pick.Save => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase),
+        Pick.Json or Pick.Save or Pick.Team => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase),
         Pick.LogOrFolder => name.EndsWith(".log", StringComparison.OrdinalIgnoreCase),
         _ => false
     };
@@ -131,7 +135,7 @@ internal sealed class Picker : ThemedWindow
         }
         try
         {
-            if (_kind == Pick.Save)
+            if (_kind is Pick.Save or Pick.Team)
             {
                 if (e?.Folder == true) { await Go(e.FullPath); return; }
                 if (string.IsNullOrWhiteSpace(_name.Text) || _name.Text != Path.GetFileName(_name.Text) ||

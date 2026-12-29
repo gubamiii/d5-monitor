@@ -222,10 +222,12 @@ public sealed class D5Source : ISource
             }
             if (latest?.VerifiedId is string id && latest.Since is DateTimeOffset since && !latest.Pending)
             {
-                var item = new Detection(proc.Pid, id, since, latest.Approximate);
+                var item = new Detection(proc.Pid, id, since, latest.Approximate)
+                    { MailKey = latest.MailKey, MailConflict = latest.MailConflict };
                 // Never restore an ID from disk. A cold start revalidates the CURRENT process and
                 // verification block. A matching checkpoint may only refine the observed time.
-                if (!switched && previous?.Id == id && previous.Since < since) item = previous;
+                if (!switched && previous?.Id == id && previous.Since < since)
+                    item = item with { Since = previous.Since, Observed = previous.Observed };
                 else if (previous == null && latest.Approximate && _saved.FirstOrDefault(x =>
                     x.Identity == latest.Identity && x.Pid == proc.Pid && x.Started == proc.Started &&
                     x.VerifiedId == id && x.Offset <= latest.Offset && x.Failures == latest.Failures &&

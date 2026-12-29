@@ -18,5 +18,6 @@ dist/
 !examples/service_20260101-144800.9001.log
 profile.json
 accounts.json
+D5Monitor-team-*.json
 state.json
 .d5-update-*/

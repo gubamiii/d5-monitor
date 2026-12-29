@@ -37,6 +37,10 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
     public int Exits { get; private set; }
 
     string? _candidate;
+    string? _mailKey;
+    int _mailLine;
+    bool _multipleAddresses;
+    internal string? ConfirmedMailKey { get; private set; }
     bool _data, _mail, _badTime, _nonemptyData;
     int _lines;
     DateTimeOffset? _when;
@@ -107,6 +111,9 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
     {
         Pending = Verifying = false;
         _candidate = null; _when = null; _mail = _data = _badTime = _nonemptyData = false;
+        _mailKey = ConfirmedMailKey = null;
+        _mailLine = 0;
+        _multipleAddresses = false;
         _lines = 0;
     }
     void Reject(int nextPhase = 0)
@@ -145,6 +152,7 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
             if (Pending)
             {
                 if (_data) { Reject(); return; }
+                if (_mailLine != _lines - 1) _mailKey = null;
                 var payload = bytes["reponsedata:"u8.Length..].Trim((byte)' ');
                 _nonemptyData = !payload.IsEmpty && !payload.SequenceEqual("\"\""u8);
                 _candidate = ExtractId(payload);
@@ -257,6 +265,8 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
                 {
                     _exitPhase = 0;
                     Successes++; MailSeen |= _mail;
+                    // This value exists only during the callback for the same successful response.
+                    ConfirmedMailKey = _multipleAddresses ? null : _mailKey;
                     Response?.Invoke(_candidate, _when ?? completion);
                     Finish();
                 }
@@ -273,9 +283,13 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
         if (!Pending) return;
         if (bytes.StartsWith("username:"u8))
         {
-            // The address is recognized only here, never persisted, published or used as an identity.
+            // Only a single username immediately before reponsedata can accompany a
+            // verified userId. Never use an attempt, project author or nested username.
+            if (_data || _mailLine != 0) _multipleAddresses = true;
+            _mailLine = _lines;
             var match = Mail.Match(Encoding.UTF8.GetString(bytes));
             _mail = match.Success && match.Groups[1].Length <= 320;
+            _mailKey = _mail && !_multipleAddresses ? MailCatalog.Key(match.Groups[1].Value, out _) : null;
             return;
         }
         if (bytes.StartsWith("uuid:"u8)) return;

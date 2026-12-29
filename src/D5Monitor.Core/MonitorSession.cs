@@ -9,8 +9,16 @@ public sealed record ProcessInfo(int Pid, string Name, DateTimeOffset Started, s
 public sealed record JournalPosition(string Path, string Identity, long Offset, int Pid, DateTimeOffset Started,
     string Version, string? VerifiedId, DateTimeOffset? Since, bool Approximate, int Successes, int Failures,
     int Attempts, int Messages, bool MailSeen, int Confirmations, bool PidChecked, bool Pending, string Fingerprint,
-    bool SignedOut = false, int Exits = 0, string? AccountKey = null);
-public sealed record Detection(int Pid, string Id, DateTimeOffset Since, bool Observed);
+    bool SignedOut = false, int Exits = 0, string? AccountKey = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore] internal string? MailKey { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] internal bool MailConflict { get; init; }
+}
+public sealed record Detection(int Pid, string Id, DateTimeOffset Since, bool Observed)
+{
+    [System.Text.Json.Serialization.JsonIgnore] internal string? MailKey { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] internal bool MailConflict { get; init; }
+}
 public sealed record Inspection(List<ProcessInfo> Processes, List<JournalPosition> Files, List<Detection> Detected,
     int Candidates, string Note, bool Uncertain, bool Failed, bool SignedOut = false)
 {
@@ -25,13 +33,25 @@ public interface ISource : IDisposable
     long JournalRevision { get; }
 }
 public sealed record Checkpoint(int Format, Guid Installation, DateTimeOffset Updated, List<Remembered> History,
-    List<JournalPosition> Positions, string? ExchangeScope = null, List<JournalHead>? Heads = null);
+    List<JournalPosition> Positions, string? ExchangeScope = null, List<JournalHead>? Heads = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    List<string>? SeenMailKeys = null);
 public sealed record Frame(DateTimeOffset Timestamp, Board Board, Inspection Inspection, string Error,
-    string DemoMessage, List<string> Unbound);
+    string DemoMessage, List<string> Unbound)
+{
+    internal IReadOnlySet<string>? SeenMailKeys { get; init; }
+    internal bool MailConflict { get; init; }
+}
 
 public static class Recognizer
 {
     public static Pulse ToPulse(Profile p, AccountList catalog, int session, Inspection read, DateTimeOffset now)
+    {
+        var matches = MailBindings.Resolve(catalog, read);
+        return BuildPulse(p, matches.Catalog, session, matches.Filter(read), now);
+    }
+
+    internal static Pulse BuildPulse(Profile p, AccountList catalog, int session, Inspection read, DateTimeOffset now)
     {
         List<Presence> presence = [];
         bool uncertain = read.Uncertain;
@@ -51,7 +71,7 @@ public static class Recognizer
 
 public sealed class MonitorSession : IDisposable
 {
-    readonly Loaded _settings;
+    volatile Loaded _settings;
     readonly Profile _p;
     readonly int _session;
     readonly Fleet _fleet = new();
@@ -64,6 +84,11 @@ public sealed class MonitorSession : IDisposable
     readonly SemaphoreSlim _cycle = new(1, 1);
     readonly string? _scope;
     readonly Dictionary<string, string> _keys;
+    readonly HashSet<string> _imported;
+    HashSet<string> _seenMailKeys = new(StringComparer.Ordinal);
+    DateTimeOffset _lastBindFailure;
+    volatile bool _editing;
+    public bool EditingCatalog { get => _editing; set => _editing = value; }
     DateTimeOffset _catalogChecked;
     DateTime _catalogWrite;
     long _catalogSize = -1;
@@ -89,6 +114,8 @@ public sealed class MonitorSession : IDisposable
         _p = settings.Profile;
         _keys = settings.Catalog.Accounts.Where(a => a.D5Id.Length > 0)
             .ToDictionary(a => a.D5Id, a => a.Key, StringComparer.Ordinal);
+        _imported = settings.Catalog.Accounts.Where(a => MailCatalog.IsMailKey(a.Key))
+            .Select(a => a.Key).ToHashSet(StringComparer.Ordinal);
         using var current = Process.GetCurrentProcess();
         _session = session ?? current.SessionId;
         if (_p.Demo)
@@ -112,7 +139,8 @@ public sealed class MonitorSession : IDisposable
                 if (cp.Format != 1 || cp.Installation != _p.Installation || cp.History.Count > Fleet.MaxNodes ||
                     cp.Updated.Offset != TimeSpan.Zero || cp.Updated.Year < 2000 ||
                     cp.Updated - DateTimeOffset.UtcNow > TimeSpan.FromSeconds(5) ||
-                    cp.Heads is { Count: > 64 } ||
+                    cp.Heads is { Count: > 64 } || cp.SeenMailKeys is { Count: > 1000 } ||
+                    cp.SeenMailKeys?.Any(k => !MailCatalog.IsMailKey(k)) == true ||
                     cp.Heads?.Any(h => h == null || h.Pid < 1 || h.Started.Year < 2000 ||
                         h.Started.Offset != TimeSpan.Zero || h.Created.Offset != TimeSpan.Zero ||
                         h.Started - h.Created > TimeSpan.FromSeconds(2) || h.Created - cp.Updated > TimeSpan.FromSeconds(2)) == true ||
@@ -131,6 +159,8 @@ public sealed class MonitorSession : IDisposable
                 heads = cp.Heads ?? [];
                 _fleet.Restore(cp.History.Where(x => _p.Shared && (cp.ExchangeScope == null || cp.ExchangeScope == _scope) ||
                     (x.Pulse.Installation == _p.Installation && x.Pulse.Session == _session)));
+                if (_p.Shared && cp.ExchangeScope == _scope && cp.SeenMailKeys != null)
+                    _seenMailKeys.UnionWith(cp.SeenMailKeys.Where(_imported.Contains));
             }
         }
         catch (Exception) { _checkpointBad = true; positions = []; heads = []; }
@@ -244,8 +274,54 @@ public sealed class MonitorSession : IDisposable
     {
         Path = Path.GetFileName(pos.Path),
         AccountKey = pos.VerifiedId == null ? null : _keys.GetValueOrDefault(pos.VerifiedId),
-        VerifiedId = null
+        VerifiedId = null, MailKey = null, MailConflict = false
     };
+
+    // The local catalog is the only persistent ID map. Never edit a borrowed list
+    // or a catalog while the user is editing it; still recognize the live pair.
+    bool SaveBindings(AccountList next, DateTimeOffset now)
+    {
+        if (ReferenceEquals(next, _settings.Catalog) || _p.CatalogLocked || _editing) return true;
+        if (now >= _lastBindFailure && now - _lastBindFailure < TimeSpan.FromSeconds(5)) return false;
+        try
+        {
+            SettingsStore.SaveCatalog(_settings, next);
+            foreach (var item in next.Accounts)
+                if (item.D5Id.Length > 0) _keys[item.D5Id] = item.Key;
+            _settings = _settings with { Catalog = next };
+            _catalogChecked = default;
+            _lastBindFailure = default;
+            return true;
+        }
+        catch (Exception ex) when (ex is InputException or IOException or UnauthorizedAccessException)
+        {
+            _lastBindFailure = now;
+            Log(Diagnostics.Fault.Store, ex);
+            return false;
+        }
+    }
+
+    // Once a configured peer reports an active imported alias, other stations can
+    // follow it after logout without receiving its numeric ID. Never learn an ID
+    // or a new catalog entry from a peer, an outage or restored history alone.
+    void RememberAliases(IReadOnlyList<NodeView> nodes)
+    {
+        if (!_p.Shared || _imported.Count == 0) return;
+        HashSet<string>? added = null;
+        foreach (var node in nodes)
+        {
+            if (!node.Fresh || node.Last is not { State: Observation.Active } live ||
+                !_p.Expected.Exists(e => e.Id == live.Installation)) continue;
+            foreach (var entry in live.Active)
+            {
+                if (!_imported.Contains(entry.Key) || _seenMailKeys.Contains(entry.Key)) continue;
+                (added ??= new(_seenMailKeys, StringComparer.Ordinal)).Add(entry.Key);
+            }
+        }
+        if (added == null) return;
+        _seenMailKeys = added;
+        _savedRevision = -1;
+    }
 
     // Called by the single background consumer. Tests supply a deterministic UTC clock.
     public Frame Tick(DateTimeOffset now)
@@ -277,7 +353,15 @@ public sealed class MonitorSession : IDisposable
             _warnings.Add("Справочник недоступен или изменён. Проверьте путь — " + _p.AccountsFile);
             report = report with { Failed = true, SignedOut = false, Detected = [] };
         }
-        var pulse = Recognizer.ToPulse(_p, _settings.Catalog, _session, report, now);
+        var matches = MailBindings.Resolve(_settings.Catalog, report);
+        if (matches.Conflicts != null)
+            _warnings.Add("Почта и ID не совпадают. Проверьте записи в справочнике.");
+        if (!SaveBindings(matches.Catalog, now))
+        {
+            _warnings.Add("Не удалось сохранить ID. Проверьте доступ к справочнику.");
+            report = report with { Uncertain = true };
+        }
+        var pulse = Recognizer.BuildPulse(_p, matches.Catalog, _session, matches.Filter(report), now);
         _fleet.Receive(pulse, now);
         bool connected = true;
         if (_exchange != null && !_cancel.IsCancellationRequested)
@@ -297,6 +381,8 @@ public sealed class MonitorSession : IDisposable
                 _warnings.Add("Нет доступа к статусам — " + _p.Dir(Place.Exchange));
             }
         }
+        var views = _fleet.Views(now, _p.TimeoutSeconds);
+        RememberAliases(views);
         if (_checkpointBad) _warnings.Add("Снимок повреждён. Начата повторная проверка.");
         if (!_cancel.IsCancellationRequested && (_savedRevision != _fleet.Revision ||
             _savedJournalRevision != _source!.JournalRevision ||
@@ -319,7 +405,8 @@ public sealed class MonitorSession : IDisposable
             try
             {
                 var cp = new Checkpoint(1, _p.Installation, now, _fleet.Snapshot,
-                    report.Files.Select(ForDisk).ToList(), _scope, [.. _source!.Heads]);
+                    report.Files.Select(ForDisk).ToList(), _scope, [.. _source!.Heads],
+                    _seenMailKeys.Count == 0 ? null : [.. _seenMailKeys]);
                 var encoded = JsonFile.Encode(cp);
                 if (encoded.Length > 8 * 1024 * 1024) throw new InputException("Снимок слишком велик.");
                 JsonFile.WriteBytes(Paths.Destination(_p, _p.StateFile), encoded);
@@ -339,10 +426,11 @@ public sealed class MonitorSession : IDisposable
         if (_stateWriteFailed) _warnings.Add("Нет записи состояния — " + _p.Dir(Place.State));
         FlushDiagnostics(now);
         if (_diagnosticsFailed) _warnings.Add("Нет записи диагностики — " + _p.Dir(Place.Diagnostics));
-        var board = StatusEngine.Calculate(_p, _settings.Catalog, _fleet.Views(now, _p.TimeoutSeconds), now, connected);
+        var board = StatusEngine.Calculate(_p, matches.Catalog, views, now, connected, _seenMailKeys);
         return new(now, board, report, string.Join(" · ", _warnings),
             "", report.Detected.Select(d => d.Id).Distinct().Where(id =>
-                !_keys.ContainsKey(id)).ToList());
+                !matches.Catalog.Accounts.Exists(a => a.D5Id == id) && matches.Conflicts?.Contains(id) != true).ToList())
+            { SeenMailKeys = _seenMailKeys, MailConflict = matches.Conflicts != null };
     }
     public void Dispose()
     {

@@ -19,10 +19,12 @@ internal static partial class Program
         if (args is ["--release", string exe]) return ReleaseSmoke.Run(exe);
         if (args is ["--upgrade", var previous, var current, "success" or "rollback"])
             return ReleaseSmoke.Upgrade(previous, current, args[3] == "rollback");
-        var app = new App();
+        // A WPF Application posts Startup as soon as the dispatcher is pumped.
+        // Load only the same styles; never start the production tray or read the default pointer.
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         try
         {
-            app.InitializeComponent();
+            app.Resources = new ResourceDictionary { Source = new Uri("/D5Monitor;component/Theme.xaml", UriKind.Relative) };
             SynchronizationContext.SetSynchronizationContext(
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             _out = Path.GetFullPath(args.FirstOrDefault() ?? "artifacts/ui");
@@ -50,7 +52,8 @@ internal static partial class Program
     static void Press(Window w, string id)
     {
         var b = Tree(w).OfType<Button>().Single(x => AutomationProperties.GetAutomationId(x) == id);
-        if (!b.IsEnabled || !b.IsVisible) throw new Exception("Disabled " + id);
+        if (!b.IsEnabled || !b.IsVisible)
+            throw new Exception($"Unavailable {id}: enabled={b.IsEnabled}, visible={b.IsVisible}, window={w.IsVisible}, modal={w.IsEnabled}");
         b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Pump();
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -166,6 +169,7 @@ internal static partial class Program
         var main = new MainWindow();
         Show(main);
         UpdateChecks(main);
+        ImportChecks(main);
         var p = Profile.New(Mode.Demo); p.Root = root;
         var settings = new Loaded(p, Simulation.Catalog, p.ConfigFile, null);
         using var s = new MonitorSession(settings, (_,_,_) => throw new Exception("Demo tried to inspect a process"));
@@ -200,6 +204,20 @@ internal static partial class Program
         var frame = new Frame(now, board, Inspection.Empty, "", "", []);
         main.Render(frame); Shot(main, "empty");
         True(Tree(main).OfType<TextBlock>().Any(t => t.Text.Contains("пока пуст")), "Empty catalog");
+        int mailClicks = 0;
+        main.MailRequested += () => mailClicks++;
+        Press(main,"AddMailEmpty");
+        var imported = MailCatalog.Prepare(AccountList.Empty,"render01@example.invalid\nrender02@example.invalid\nrender03@example.invalid").Result;
+        imported.Accounts[0] = imported.Accounts[0] with {D5Id = "1234567"};
+        main.SetProfile(second with { Catalog = imported });
+        var occupied = status with {State=Observation.Active, Active=[new(imported.Accounts[0].Key,now,false)]};
+        main.Render(frame with {Board=StatusEngine.Calculate(local,imported,[new(occupied.Node,occupied,true,"")],now)});
+        main.Width = 1020; main.Height = 560;
+        Shot(main, "mail-main",true);
+        Press(main,"AddMail");
+        True(mailClicks == 2, "Both empty and populated tables have direct mail entry");
+        main.Width = 750; Shot(main, "mail-narrow",true);
+        main.Width = 1080; main.Height = 688;
         var many = new AccountList(1, Enumerable.Range(1, 1000).Select(i =>
             new Account($"test-{i}", $"Аккаунт {i}", i.ToString())).ToList());
         main.SetProfile(second with { Catalog = many });

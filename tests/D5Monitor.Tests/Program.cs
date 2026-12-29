@@ -66,6 +66,7 @@ internal static partial class Program
             PathTests();
             AdditionalTests();
             ReviewTests();
+            MailTests();
             UpdateTests();
             Console.WriteLine($"{passed} passed, {failed} failed");
             return failed == 0 ? 0 : 1;

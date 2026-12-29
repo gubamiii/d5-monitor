@@ -314,7 +314,7 @@ public static class Diagnostics
             Paths.Inside(safe, p.Dir(Place.Exchange)))
             throw new InputException("Выберите отдельный JSON вне обмена и конфигурации.");
         if (File.Exists(safe) || Directory.Exists(safe))
-            throw new InputException("Такое имя уже занято. Выберите новое имя отчёта.");
+            throw new InputException("Такое имя уже занято. Выберите другое имя файла.");
         return safe;
     }
 

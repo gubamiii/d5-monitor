@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([switch]$Test, [switch]$SignUpdate)
+param([switch]$Test, [switch]$SignUpdate, [switch]$Versioned)
 
 $ErrorActionPreference = 'Stop'
 if ($SignUpdate) { $Test = $true }
@@ -28,6 +28,11 @@ try {
     $env:DOTNET_NOLOGO = '1'
     $env:NUGET_PACKAGES = Join-Path $root '.build\packages'
     $dist = Join-Path $root 'dist'
+    if ($Versioned) {
+        $version = ([xml](Get-Content -Raw -LiteralPath 'Directory.Build.props')).SelectSingleNode('//Version').InnerText
+        if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unexpected release version' }
+        $dist = Join-Path $dist ("v" + $version)
+    }
     $publish = Join-Path $dist 'win-x64'
     [void][IO.Directory]::CreateDirectory($publish)
     # Test the candidate before replacing a working EXE. The archive is an explicit allow-list.

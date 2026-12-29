@@ -28,7 +28,7 @@ public static class Freshness
             else if (oldest + timeout < nextCheck) nextCheck = oldest + timeout;
         }
         if (adjusted == null && !stalled) return frame;
-        var board = StatusEngine.Calculate(p, loaded.Catalog, adjusted ?? nodes, now, !p.Shared || !stalled);
+        var board = StatusEngine.Calculate(p, loaded.Catalog, adjusted ?? nodes, now, !p.Shared || !stalled, frame.SeenMailKeys);
         return stalled ? frame with
         {
             Board = board, Error = "Обновление задерживается. Показан устаревший снимок.",

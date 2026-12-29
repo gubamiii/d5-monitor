@@ -171,7 +171,7 @@ public sealed record Board(List<TableRow> Rows, int Available, int Total, int Co
 public static class StatusEngine
 {
     public static Board Calculate(Profile profile, AccountList catalog, IReadOnlyList<NodeView> nodes,
-        DateTimeOffset now, bool exchangeOk = true)
+        DateTimeOffset now, bool exchangeOk = true, IReadOnlySet<string>? seenMailKeys = null)
     {
         var expected = profile.Expected;
         var known = catalog.Accounts.Select(a => a.Key).ToHashSet(StringComparer.Ordinal);
@@ -253,7 +253,9 @@ public static class StatusEngine
             }
             var (kindEmpty, label, detail) = !account.Enabled
                 ? (Availability.Disabled, "Отключён", "Запись отключена в справочнике.")
-                : account.D5Id.Length == 0
+                : account.D5Id.Length == 0 && MailCatalog.IsMailKey(account.Key) && seenMailKeys?.Contains(account.Key) != true
+                ? (Availability.Unbound, "Ожидает входа", "Пока нет подтверждённого входа с этой почтой на подключённых ПК.")
+                : account.D5Id.Length == 0 && !MailCatalog.IsMailKey(account.Key)
                 ? (Availability.Unbound, "Нет привязки", "Укажите подтверждённый ID в справочнике.")
                 : !complete
                 ? (Availability.Incomplete, "Нет подтверждения", reason)

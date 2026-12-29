@@ -42,6 +42,7 @@ public sealed partial class App : Application, IDisposable
         _window.UpdatesRequested += ShowUpdates;
         _window.Settings += ShowSettings;
         _window.CatalogRequested += ShowCatalog;
+        _window.MailRequested += AddMail;
         _window.ComputersRequested += ShowComputers;
         _window.DiagnosticsRequested += ShowDiagnostics;
         _window.DemoRequested += s => _session?.Simulate(s);
@@ -150,11 +151,20 @@ public sealed partial class App : Application, IDisposable
     void ShowSettings(int step)
     {
         if (OtherDialog() || _exiting) return;
-        _wizard = new Wizard(_pointer, Apply, _data, _notice, _recovered, _origin, step);
-        _wizard.ContentRendered += OnRendered;
-        if (_window.IsVisible) _wizard.Owner = _window;
-        _wizard.ShowDialog();
-        _wizard = null;
+        var active = _session;
+        if (active != null) active.EditingCatalog = true;
+        try
+        {
+            _wizard = new Wizard(_pointer, Apply, active?.Settings ?? _data, _notice, _recovered, _origin, step);
+            _wizard.ContentRendered += OnRendered;
+            if (_window.IsVisible) _wizard.Owner = _window;
+            _wizard.ShowDialog();
+        }
+        finally
+        {
+            _wizard = null;
+            if (active != null && active == _session) { active.EditingCatalog = false; active.Wake(); }
+        }
         if (_data != null && !_exiting) _window.BringBack();
     }
 
@@ -231,7 +241,15 @@ public sealed partial class App : Application, IDisposable
                 Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
                 {
                     var current = System.Threading.Interlocked.Exchange(ref pending, null);
-                    if (current != null && _session == next && !_exiting) _window.Render(current);
+                    if (current != null && _session == next && !_exiting)
+                    {
+                        if (!ReferenceEquals(_data, next.Settings))
+                        {
+                            _data = next.Settings;
+                            _window.RefreshCatalog(_data);
+                        }
+                        _window.Render(current);
+                    }
                 });
             };
             next.Start();
@@ -245,21 +263,44 @@ public sealed partial class App : Application, IDisposable
         }
     }
 
-    async void ShowCatalog()
+    void ShowCatalog() => EditAccounts(false);
+    void AddMail() => EditAccounts(true);
+
+    async void EditAccounts(bool addMail)
     {
         if (_data == null) { ShowSettings(0); return; }
         if (OtherDialog()) return;
         _window.BringBack();
-        var d = new DirectoryWindow(_window, _data.Catalog, _window.Current?.Unbound ?? [],
-            _data.Profile.CatalogLocked || _data.Profile.Demo);
-        if (d.ShowDialog() != true) return;
+        var active = _session;
+        if (active != null) active.EditingCatalog = true;
         try
         {
-            var next = d.Result;
-            var old = _data;
+            var old = active?.Settings ?? _data;
+            var frame = _window.Current;
+            bool locked = old.Profile.CatalogLocked || old.Profile.Demo;
+            var live = frame?.Inspection is { Failed: false, Uncertain: false, SignedOut: false } inspection
+                ? inspection.Detected : [];
+            AccountList next;
+            if (addMail && !locked)
+            {
+                var import = new MailImportWindow(_window, old.Catalog, live);
+                if (import.ShowDialog() != true || import.Result == null) return;
+                next = import.Result;
+            }
+            else
+            {
+                var d = new DirectoryWindow(_window, old.Catalog, frame?.Unbound ?? [], locked,
+                    live, frame?.SeenMailKeys, old.Profile);
+                if (d.ShowDialog() != true) return;
+                next = d.Result;
+            }
             await RunMonitor(old with { Catalog = next }, () => SettingsStore.SaveCatalog(old, next));
         }
         catch (Exception e) { Alert(_window, Paths.Error(e)); }
+        finally
+        {
+            if (active != null && active == _session) { active.EditingCatalog = false; active.Wake(); }
+        }
     }
     async void ShowComputers()
     {

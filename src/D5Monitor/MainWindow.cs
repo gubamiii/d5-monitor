@@ -12,6 +12,7 @@ internal sealed class MainWindow : ThemedWindow
     readonly TextBlock _updated = Txt("", 14, "Muted");
     readonly TextBlock _error = Txt("", 13, "Amber");
     readonly Button _accountButton;
+    readonly Button _addMail;
     readonly Border _demo;
     readonly Ellipse _light = new() { Width = 8, Height = 8 };
     readonly ItemsControl _rows = new();
@@ -29,6 +30,7 @@ internal sealed class MainWindow : ThemedWindow
     public event Action<int>? Settings;
     public event Action? DiagnosticsRequested;
     public event Action? CatalogRequested;
+    public event Action? MailRequested;
     public event Action? ComputersRequested;
     public event Action? RefreshRequested;
     public event Action? UpdatesRequested;
@@ -48,13 +50,27 @@ internal sealed class MainWindow : ThemedWindow
             return b;
         }
         _accountButton = Id(Nav("Users", "Справочник", () => CatalogRequested?.Invoke()), "Accounts");
+        _addMail = Id(Nav("Add", "Добавить по почте", () => MailRequested?.Invoke()), "AddMail");
+        _addMail.ToolTip = "Добавить по почте";
+        _addMail.Visibility = Visibility.Collapsed;
+        var diagnostics = Id(Nav("Health", "Диагностика", () => DiagnosticsRequested?.Invoke()), "Diagnostics");
+        diagnostics.ToolTip = "Диагностика";
+        var diagnosticsLabel = ((StackPanel)diagnostics.Content).Children[1];
         var settings = Id(Nav("Settings", "Настройки", () => Settings?.Invoke(0)), "Settings");
         settings.ToolTip = "Настройки → Пути";
+        var settingsLabel = ((StackPanel)settings.Content).Children[1];
         var updates = Id(Nav("Download", "Обновления", () => UpdatesRequested?.Invoke()), "Updates");
         updates.ToolTip = "Проверить обновления D5 Monitor на GitHub";
         var updateLabel = ((StackPanel)updates.Content).Children[1];
-        var header = Pair(_available, Row(_accountButton,
-            Id(Nav("Health", "Диагностика", () => DiagnosticsRequested?.Invoke()), "Diagnostics"), updates, settings));
+        var header = Pair(_available, Row(_addMail, _accountButton, diagnostics, updates, settings));
+        void AdaptHeader()
+        {
+            bool mail = _addMail.Visibility == Visibility.Visible;
+            diagnosticsLabel.Visibility = mail && ActualWidth < 915 ? Visibility.Collapsed : Visibility.Visible;
+            settingsLabel.Visibility = mail && ActualWidth < 850 ? Visibility.Collapsed : Visibility.Visible;
+            updateLabel.Visibility = ActualWidth < (mail ? 1010 : 900) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        _addMail.IsVisibleChanged += (_, _) => AdaptHeader();
         var link = Btn(Row(_light, _coverage), () => ComputersRequested?.Invoke(), "Quiet");
         link.ToolTip = "Ожидаемые компьютеры";
         link.Padding = new(3, 1, 5, 1);
@@ -123,7 +139,7 @@ internal sealed class MainWindow : ThemedWindow
         SizeChanged += (_, _) =>
         {
             bool compact = ActualWidth < 850;
-            updateLabel.Visibility = ActualWidth < 900 ? Visibility.Collapsed : Visibility.Visible;
+            AdaptHeader();
             _available.FontSize = compact ? 20 : 23;
             shell.Padding = compact ? new(12, 9, 12, 8) : new(21, 16, 21, 14);
             foreach (var btn in _commands.Values)
@@ -189,17 +205,26 @@ internal sealed class MainWindow : ThemedWindow
         _rows.ItemsSource = null;
         var title = _loaded == null ? "Настройте наблюдение" : "Справочник пока пуст";
         var empty = Stack(Txt(title, 18, "Ink", true));
-        var button = Btn(_loaded == null ? "Открыть настройки" : "Добавить аккаунт",
-            () => { if (_loaded == null) Settings?.Invoke(0); else CatalogRequested?.Invoke(); }, "Primary");
+        bool setup = _loaded == null || _loaded.Profile.CatalogLocked;
+        var button = Id(Btn(setup ? "Открыть настройки" : "Добавить по почте",
+            () => { if (setup) Settings?.Invoke(0); else MailRequested?.Invoke(); }, "Primary"),
+            setup ? "EmptySettings" : "AddMailEmpty");
         button.HorizontalAlignment = HorizontalAlignment.Left;
         empty.Children.Add(Under(button, 16));
         empty.Margin = new(22, 28, 22, 28);
         _empty.Child = empty;
         _empty.VerticalAlignment = VerticalAlignment.Top;
     }
-    public void SetProfile(Loaded settings)
+    public void RefreshCatalog(Loaded settings)
     {
         _loaded = settings;
+        _addMail.Visibility = !settings.Profile.Demo && !settings.Profile.CatalogLocked
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void SetProfile(Loaded settings)
+    {
+        RefreshCatalog(settings);
         _frame = null;
         _demo.Visibility = settings.Profile.Demo ? Visibility.Visible : Visibility.Collapsed;
         _summary.Text = "";
@@ -223,6 +248,8 @@ internal sealed class MainWindow : ThemedWindow
         Displayed?.Invoke(frame);
         if (!IsVisible && !opening) return;
         var board = frame.Board;
+        _addMail.Visibility = board.Rows.Count > 0 && !_loaded.Profile.Demo && !_loaded.Profile.CatalogLocked
+            ? Visibility.Visible : Visibility.Collapsed;
         _available.Text = board.Total == 0 ? "Аккаунты" : $"Доступно {board.Available} из {board.Total}";
         _coverage.Text = board.Coverage;
         _summary.Text = board.Complete || board.Summary.Length == 0 ? "" : board.Summary;
@@ -235,9 +262,14 @@ internal sealed class MainWindow : ThemedWindow
         _error.Text = frame.Error;
         _error.ToolTip = frame.Error.Length == 0 ? null : frame.Error;
         if (frame.Unbound.Count > 0 && _error.Text == "")
-            _error.Text = "Подтверждён новый аккаунт. Привяжите его к справочнику.";
+            _error.Text = _loaded.Profile.CatalogLocked ? "Аккаунта нет в готовом списке. Проверьте справочник." :
+                frame.Inspection.Detected.Any(d => d.MailKey != null && frame.Unbound.Contains(d.Id))
+                ? "Вход подтверждён. Добавьте почту или привяжите ID."
+                : "D5 подтвердил только ID. Привяжите его в справочнике.";
         _error.Margin = _error.Text == "" ? new(0) : new(0, 0, 0, 12);
-        _bind.Visibility = frame.Unbound.Count > 0 && !_loaded.Profile.CatalogLocked ? Visibility.Visible : Visibility.Collapsed;
+        _bind.Content = frame.MailConflict ? "Сверить записи…" : "Привязать ID…";
+        _bind.Visibility = (frame.Unbound.Count > 0 || frame.MailConflict) && !_loaded.Profile.CatalogLocked
+            ? Visibility.Visible : Visibility.Collapsed;
         _updated.Text = "Проверено " + Names.Time(frame.Timestamp);
         _demo.ToolTip = frame.DemoMessage;
         if (board.Rows.Count == 0)
