@@ -11,7 +11,7 @@ internal static partial class ReleaseSmoke
 {
     // Explicit, isolated integration test. The supplied previous build must understand
     // this update protocol. A live previous release uses GitHub only after the UI click.
-    public static int Upgrade(string previous, string current, bool rollback, bool team)
+    public static int Upgrade(string previous, string current, bool rollback, bool team, bool recognition)
     {
         static string Hash(string path)
         {
@@ -29,13 +29,23 @@ internal static partial class ReleaseSmoke
             File.Copy(previous, _exe);
             var profile = Profile.New(team ? Mode.Shared : Mode.Demo);
             profile.Root = Path.Combine(Root, "До обновления");
+            string? journal = null, journalHash = null;
             if (team)
             {
                 profile.PC = "Проверка обновления"; profile.Employee = "Анна";
-                profile.Render = Path.Combine(Directory.CreateDirectory(Path.Combine(Root, "Тестовый редактор")).FullName,
-                    "test-render.exe");
-                File.WriteAllBytes(profile.Render, []);
                 profile.Logs = [Directory.CreateDirectory(Path.Combine(Root, "Тестовые журналы")).FullName];
+                if (recognition)
+                {
+                    profile.Render = Environment.ProcessPath!;
+                    journal = WriteRender311Journal(profile.Logs[0], "render99@example.invalid");
+                    journalHash = Hash(journal);
+                }
+                else
+                {
+                    profile.Render = Path.Combine(Directory.CreateDirectory(Path.Combine(Root, "Тестовый редактор")).FullName,
+                        "test-render.exe");
+                    File.WriteAllBytes(profile.Render, []);
+                }
             }
             string pointer = rollback ? Path.Combine(folder, "D5Monitor.pointer.json") : Path.Combine(Root,"указатель теста.pointer.json");
             var stored = SettingsStore.Commit(SettingsStore.Prepare(profile,pointer,null),true);
@@ -58,6 +68,9 @@ internal static partial class ReleaseSmoke
                 ? (hadSharedList ? Named(initial,"render99") != null :
                     Named(initial,"Справочник пока пуст") != null && Named(initial,"render99") == null)
                 : Find(initial, "DemoConflict") != null);
+            if (recognition)
+                Wait("1.5.0 loses the active account after the verification footer", () =>
+                    Named(initial, "Аккаунт не определён") != null && Named(initial, "Занят") == null);
             Invoke(Find(initial, "Updates")!);
             string State() => $"{Find(initial, "UpdateTitle")?.Current.Name} {Find(initial, "UpdateDetail")?.Current.Name}";
             Wait("Update screen offers the new release", () =>
@@ -106,6 +119,10 @@ internal static partial class ReleaseSmoke
             Wait("Installed binary and unchanged trusted pointer and profile verified", () =>
                 Hash(_exe) == (rollback ? oldHash : newHash) && Hash(pointer) == pointerHash && Hash(stored.File) == settingsHash
                 && Hash(profile.AccountsFile) == catalogHash && SettingsStore.Follow(pointer) is { Trusted:true } saved && saved.Profile.Installation == profile.Installation);
+            if (recognition)
+                Wait("The same still-running editor and unchanged journal show one occupied account after upgrading", () =>
+                    Hash(journal!) == journalHash && Named(restarted!, "Занят") != null &&
+                    Named(restarted!, "Аккаунт не определён") == null && Named(restarted!, "Ожидает входа") == null);
             Invoke(Find(restarted!, team ? "Accounts" : "DemoConflict")!);
             Wait("Relaunched monitor still responds to input", () =>
                 Named(restarted!, team ? "Из общей папки · только чтение" : "Конфликт") != null);

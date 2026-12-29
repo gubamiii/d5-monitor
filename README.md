@@ -84,6 +84,8 @@
 
 ## Сборка и тесты
 
+[Как продолжить разработку на другом ПК](docs/CONTEXT.md) · [Как проверить распознавание аккаунта](docs/CHECKS.md)
+
 Нужна Windows x64 с [SDK .NET 10](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Сценарий использует SDK из `.build\dotnet`, если он там есть. Иначе нужен `dotnet` в PATH. Сборка использует стандартные пакеты среды Microsoft. Из корня проекта в PowerShell 7 запустите
 
 ```powershell

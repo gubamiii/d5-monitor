@@ -9,7 +9,7 @@
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <DebugType>embedded</DebugType>
-    <Version>1.5.0</Version>
+    <Version>1.5.1</Version>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
     <Company>D5 Monitor</Company>
     <Product>D5 Monitor</Product>

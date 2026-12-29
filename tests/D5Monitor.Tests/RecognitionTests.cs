@@ -10,6 +10,7 @@ internal static partial class Program
     const string UserA = "9000001", UserB = "9000002";
     const string Head = "test.cpp:4] LoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugstr\n";
     const string Tail = "test.cpp:8] LoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success\n";
+    const string ResponseEnd = "test.cpp:11] LoginFunction::OnVerifyResponse] CMsgVerifyTokenResponse reponse end : goo.gle/debugstr\n";
     const string Email = "username: \"fake-login@example.invalid\"\n";
     const string Invalid = "[LoginDiag] VerifyToken local invalid.\n";
     const string Hints = "[LoginDiag] d5VerifyToken send response to view.\n" +
@@ -41,6 +42,74 @@ internal static partial class Program
 
     static partial void AdditionalTests()
     {
+        Run("3.1.1: four successful responses with end markers retain the current editor and mail binding", () =>
+        {
+            var p = Fixture();
+            var launcher = Editor(1600) with { Name = "D5Launcher.exe", Launcher = true };
+            var editor = Editor() with { Name = "d5_launcher.exe", ParentPid = launcher.Pid };
+            var engine = Editor(1702) with { Name = "d5_immerse.exe", ParentPid = editor.Pid };
+            var catalog = MailCatalog.Prepare(AccountList.Empty, "fake-login@example.invalid").Result;
+            string block = Hints + Success() + "\n\n" + ResponseEnd;
+            var path = Log(p, editor, Meta(editor.Pid) + string.Concat(Enumerable.Repeat(block, 4)));
+            using var source = Source(p, [launcher, editor, engine]);
+            var result = source.Read(Epoch);
+            var journal = result.Files.Single();
+            Eq(4, journal.Messages); Eq(4, journal.Successes); Eq(0, journal.Exits);
+            Eq(1, result.Detected.Count); True(!result.Uncertain);
+            var pulse = Recognizer.ToPulse(p, catalog, 1, result, Epoch);
+            Eq(Observation.Active, pulse.State);
+            Eq(catalog.Accounts.Single().Key, pulse.Active.Single().Key);
+            File.AppendAllText(path, block.Replace("debugstr", "debugonly").Replace("\n", "\r\n"));
+            var repeated = source.Read(Epoch.AddSeconds(5));
+            Eq(Epoch, repeated.Detected.Single().Since);
+            Eq(5, repeated.Files.Single().Successes);
+        });
+        Run("3.1.1: an appended end marker preserves a good result, never repairs an invalid one", () =>
+        {
+            var p = Fixture(); var e = Editor();
+            var file = Log(p, e, Meta(e.Pid) + Success());
+            using var source = Source(p, [e]);
+            Eq(UserA, source.Read(Epoch).Detected.Single().Id);
+            File.AppendAllText(file, ResponseEnd[..30]);
+            True(source.Read(Epoch.AddSeconds(1)).Uncertain);
+            File.AppendAllText(file, ResponseEnd[30..]);
+            Eq(UserA, source.Read(Epoch.AddSeconds(2)).Detected.Single().Id);
+            File.AppendAllText(file, Invalid + ResponseEnd);
+            Eq(0, source.Read(Epoch.AddSeconds(3)).Detected.Count);
+            File.AppendAllText(file, Success(UserB) + ResponseEnd);
+            Eq(UserB, source.Read(Epoch.AddSeconds(4)).Detected.Single().Id);
+        });
+        Run("End markers alone, inside a block, echoed or malformed cannot confirm or retain an account", () =>
+        {
+            foreach (string text in new[] {
+                ResponseEnd, Success() + Head + Data(UserB) + ResponseEnd + Tail,
+                Success() + Head + Data(UserB, false) + Tail + ResponseEnd,
+                Success() + Head + Data(UserB) + Tail.Replace("success", "") + ResponseEnd,
+                Success() + ResponseEnd.Replace("debugstr", "unknown"),
+                Success() + ResponseEnd.TrimEnd() + " bad suffix\n",
+                Success() + ResponseEnd + ResponseEnd,
+                Success() + Hints + ResponseEnd,
+                Success() + "TeamLock " + ResponseEnd,
+                Success() + "LoginFunction::OnVerifyResponse] unexpected " + ResponseEnd,
+                Success() + Invalid + ResponseEnd })
+            {
+                var parser = new VerifyParser(1701, Epoch);
+                string? active = null;
+                parser.Response = (id, _) => active = id;
+                Feed(parser, Meta(1701) + text);
+                True(active == null && !parser.SignedOut);
+            }
+        });
+        Run("An optional end marker neither replaces logout evidence nor prevents a verified sign-out", () =>
+        {
+            var parser = new VerifyParser(1701, Epoch);
+            Feed(parser, Meta(1701) + Success() + ResponseEnd + Click + Clear + Empty + Blank + ResponseEnd);
+            True(!parser.SignedOut); Eq(0, parser.Exits);
+            Feed(parser, Cleared);
+            True(parser.SignedOut); Eq(1, parser.Exits);
+            Feed(parser, Success(UserB) + ResponseEnd);
+            True(!parser.SignedOut); Eq(2, parser.Successes);
+        });
         Run("Allow-list: attempts and other identities do not authenticate", () =>
         {
             var parser = new VerifyParser(1701, Epoch);

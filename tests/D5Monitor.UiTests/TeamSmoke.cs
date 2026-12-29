@@ -7,11 +7,24 @@ namespace D5Monitor.UiTests;
 
 internal static partial class ReleaseSmoke
 {
+    static string WriteRender311Journal(string folder, string address)
+    {
+        using var self = Process.GetCurrentProcess();
+        string path = Path.Combine(folder, $"service_{self.StartTime:yyyyMMdd-HHmmss}.{self.Id}.log");
+        var json = System.Text.Json.JsonSerializer.Serialize("{\"code\":0,\"success\":true,\"data\":{\"userId\":8432107}}");
+        var response = "LoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugstr\n"+
+            $"username: \"{address}\"\nreponsedata: {json}\n"+
+            "LoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success\n"+
+            "LoginFunction::OnVerifyResponse] CMsgVerifyTokenResponse reponse end : goo.gle/debugstr\n";
+        File.WriteAllText(path, $"MiniDumper::MiniDumper] pid : {self.Id}\nInstallerVersion: 3.1.1.0758\n"+
+            string.Concat(Enumerable.Repeat(response, 4)));
+        return path;
+    }
+
     // Use two independently running Windows programs and one temporary local
     // folder. All steps that connect to that folder go through the normal wizard.
     static void TeamFolder()
     {
-        using var self = Process.GetCurrentProcess();
         string sandbox = Directory.CreateDirectory(Path.Combine(Root,"Список по папке")).FullName;
         string folder = Directory.CreateDirectory(Path.Combine(sandbox,"Общий каталог")).FullName;
         string shared = Path.Combine(folder, TeamCatalog.FileName);
@@ -33,11 +46,7 @@ internal static partial class ReleaseSmoke
         b.Render=Environment.ProcessPath!;
         string source = Directory.CreateDirectory(Path.Combine(sandbox,"Журналы Б")).FullName;
         b.Logs=[source];
-        var json=System.Text.Json.JsonSerializer.Serialize("{\"code\":0,\"success\":true,\"data\":{\"userId\":8432107}}");
-        File.WriteAllText(Path.Combine(source,$"service_{self.StartTime:yyyyMMdd-HHmmss}.{self.Id}.log"),
-            $"MiniDumper::MiniDumper] pid : {self.Id}\nLoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugstr\n"+
-            $"username: \"render41@example.invalid\"\nreponsedata: {json}\n"+
-            "LoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success\n");
+        WriteRender311Journal(source, "render41@example.invalid");
         static void Set(Process child,string id,string path) =>
             ((ValuePattern)Find(child,id)!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(path);
 

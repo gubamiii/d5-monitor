@@ -13,6 +13,9 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     static readonly Regex Return = new(@"LoginFunction::OnVerifyResponse\]\s*RETURN CODE:\s*0\s+return msg:\s*success\s*$",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    // D5 3.1.1 spells this "reponse". Match the entire event from its first marker.
+    static readonly Regex EndMarker = new(@"\ALoginFunction::OnVerifyResponse\]\s*CMsgVerifyTokenResponse reponse end\s*:\s*goo\.gle/debug(?:str|only)\s*\z",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     static readonly Regex Pid = new(@"MiniDumper::MiniDumper\]\s*pid\s*:\s*([0-9]+)\b",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     static readonly Regex Version = new(@"\bInstallerVersion:\s*([0-9]+(?:\.[0-9]+){1,5})\b",
@@ -41,7 +44,7 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
     int _mailLine;
     bool _multipleAddresses;
     internal string? ConfirmedMailKey { get; private set; }
-    bool _data, _mail, _badTime, _nonemptyData;
+    bool _data, _mail, _badTime, _nonemptyData, _expectEnd;
     int _lines;
     DateTimeOffset? _when;
     public int Successes { get; private set; }
@@ -109,7 +112,7 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
     }
     void Finish()
     {
-        Pending = Verifying = false;
+        Pending = Verifying = _expectEnd = false;
         _candidate = null; _when = null; _mail = _data = _badTime = _nonemptyData = false;
         _mailKey = ConfirmedMailKey = null;
         _mailLine = 0;
@@ -190,6 +193,7 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
             _exitPhase = 0;
             Attempts++;
             if (Pending) Reject();
+            _expectEnd = false;
             Verifying = true;
             return;
         }
@@ -246,9 +250,17 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
         {
             if (!IsEvent(bytes, "LoginFunction::OnVerifyResponse]"u8)) { Reject(); return; }
             string line = Encoding.UTF8.GetString(bytes);
+            // Some builds log a separate footer after RETURN CODE. It carries no
+            // identity and can only close one already completed response.
+            if (_expectEnd && EndMarker.IsMatch(line.AsSpan(line.IndexOf("LoginFunction::OnVerifyResponse]", StringComparison.Ordinal))))
+            {
+                _expectEnd = false;
+                return;
+            }
             if (Header.IsMatch(line))
             {
                 if (Pending) Reject();
+                _expectEnd = false;
                 if (_exitPhase != 3) _exitPhase = 0;
                 SignedOut = false;
                 Pending = true; Messages++;
@@ -269,10 +281,12 @@ public sealed class VerifyParser(int pid, DateTimeOffset started)
                     ConfirmedMailKey = _multipleAddresses ? null : _mailKey;
                     Response?.Invoke(_candidate, _when ?? completion);
                     Finish();
+                    _expectEnd = true;
                 }
                 else
                 {
                     Reject(_exitPhase == 3 && !_nonemptyData && !_badTime && BlankReturn.IsMatch(line) ? 4 : 0);
+                    _expectEnd = _exitPhase == 4;
                 }
                 return;
             }

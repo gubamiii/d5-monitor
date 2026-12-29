@@ -18,8 +18,9 @@ internal static partial class Program
     {
         if (args is ["--release", string exe]) return ReleaseSmoke.Run(exe);
         if (args is ["--team", string candidate]) return ReleaseSmoke.Run(candidate, teamOnly: true);
-        if (args is ["--upgrade", var previous, var current, "success" or "rollback" or "team"])
-            return ReleaseSmoke.Upgrade(previous, current, args[3] == "rollback", args[3] == "team");
+        if (args is ["--upgrade", var previous, var current, "success" or "rollback" or "team" or "recognition"])
+            return ReleaseSmoke.Upgrade(previous, current, args[3] == "rollback",
+                args[3] is "team" or "recognition", args[3] == "recognition");
         // A WPF Application posts Startup as soon as the dispatcher is pumped.
         // Load only the same styles; never start the production tray or read the default pointer.
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };

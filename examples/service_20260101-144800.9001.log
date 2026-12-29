@@ -6,4 +6,5 @@ LoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugonly
 username: "fixture@example.invalid"
 reponsedata: "{\"code\":0,\"success\":true,\"data\":{\"userId\":9000001}}"
 LoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success
+LoginFunction::OnVerifyResponse] CMsgVerifyTokenResponse reponse end : goo.gle/debugonly
 TeamLock userId: 6 owner@example.invalid
