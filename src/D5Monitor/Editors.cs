@@ -25,12 +25,12 @@ internal sealed class DirectoryWindow : ThemedWindow
     string _newKey = "";
     public AccountList Result => new(1, [.. _items]);
     public DirectoryWindow(Window owner, AccountList current, IEnumerable<string> unbound, bool readOnly,
-        IReadOnlyList<Detection>? live = null, IReadOnlySet<string>? seen = null, Profile? profile = null)
+        IReadOnlyList<Detection>? live = null, IReadOnlySet<string>? seen = null, Profile? profile = null, bool fromFolder = false)
         : base("Справочник", 780, 590)
     {
         Owner = owner;
         _items = [.. current.Accounts];
-        _locked = readOnly;
+        _locked = readOnly || fromFolder;
         _live = live ?? [];
         _seen = seen;
         _profile = profile;
@@ -73,14 +73,21 @@ internal sealed class DirectoryWindow : ThemedWindow
             if (!_locked && Dirty() && !ApplyChanges()) return;
             DialogResult = !_locked;
         }, "Primary"), "SaveAccounts");
-        _export = Id(Btn("Список для команды…", Export, "Quiet"), "ExportTeam");
+        _export = Id(Btn(_profile?.Team == TeamMode.Publish ? "Сохранить копию…" : "Список для команды…",
+            Export, "Quiet"), "ExportTeam");
         _export.ToolTip = "Сохранить названия и коды из импорта без адресов и D5 ID";
-        var footer = Pair(_locked ? Hint("Только чтение") : Row(_export),
+        var footer = Pair(_locked ? Hint(fromFolder ? "Из общей папки · только чтение" : "Только чтение") : Row(_export),
             _locked ? Row(save) : Row(Btn("Отмена", Close, "Quiet"), save));
         var import = Id(Btn("Добавить по почте…", Import), "ImportEmails");
         import.Visibility = _locked ? Visibility.Collapsed : Visibility.Visible;
         var heading = Pair(_title, import);
-        Content = new Border { Padding = new(22), Child = Layout(heading, Under(Columns((_list, 1), (Scroll(editor), 1.25)), 18), Under(footer, 16)) };
+        if (fromFolder)
+        {
+            MinWidth = Math.Min(440, Width);
+            Width = Math.Min(560, Width);
+        }
+        FrameworkElement body = fromFolder ? _list : Columns((_list, 1), (Scroll(editor), 1.25));
+        Content = new Border { Padding = new(22), Child = Layout(heading, Under(body, 18), Under(footer, 16)) };
         Refresh();
         int selected = _items.Count > 0 && (_locked || ids.Children.Count == 0) ? 0 : -1;
         if (MailCatalog.FindMerge(_live, _items) is { } pair) selected = _items.IndexOf(pair.Pending);

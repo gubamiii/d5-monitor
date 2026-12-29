@@ -11,7 +11,7 @@ internal static partial class ReleaseSmoke
 {
     // Explicit, isolated integration test. The supplied previous build must understand
     // this update protocol. A live previous release uses GitHub only after the UI click.
-    public static int Upgrade(string previous, string current, bool rollback)
+    public static int Upgrade(string previous, string current, bool rollback, bool team)
     {
         static string Hash(string path)
         {
@@ -27,13 +27,34 @@ internal static partial class ReleaseSmoke
             string oldHash = Hash(previous), newHash = Hash(current);
             if (oldHash == newHash) throw new InvalidOperationException("Expected different test builds");
             File.Copy(previous, _exe);
-            var profile = Profile.New(Mode.Demo);
-            profile.Root = Path.Combine(Root, "Демо до обновления");
+            var profile = Profile.New(team ? Mode.Shared : Mode.Demo);
+            profile.Root = Path.Combine(Root, "До обновления");
+            if (team)
+            {
+                profile.PC = "Проверка обновления"; profile.Employee = "Анна";
+                profile.Render = Path.Combine(Directory.CreateDirectory(Path.Combine(Root, "Тестовый редактор")).FullName,
+                    "test-render.exe");
+                File.WriteAllBytes(profile.Render, []);
+                profile.Logs = [Directory.CreateDirectory(Path.Combine(Root, "Тестовые журналы")).FullName];
+            }
             string pointer = rollback ? Path.Combine(folder, "D5Monitor.pointer.json") : Path.Combine(Root,"указатель теста.pointer.json");
             var stored = SettingsStore.Commit(SettingsStore.Prepare(profile,pointer,null),true);
-            string settingsHash = Hash(stored.File), pointerHash = Hash(pointer);
+            string settingsHash = Hash(stored.File), pointerHash = Hash(pointer), catalogHash = Hash(profile.AccountsFile);
+            if (team)
+            {
+                var admin = Profile.New(Mode.Shared);
+                admin.Root = Path.Combine(Root,"Новая команда");
+                admin.Overrides[Place.Exchange] = profile.Dir(Place.Exchange);
+                admin.Team=TeamMode.Publish;
+                Directory.CreateDirectory(admin.Dir(Place.State));
+                var entered = MailCatalog.Prepare(AccountList.Empty,"render99@example.invalid").Result;
+                if (!new TeamCatalog(admin,null).Refresh(entered,DateTimeOffset.UtcNow).Healthy)
+                    throw new Exception("Test team unavailable");
+            }
             var initial = Start(rollback ? null : pointer);
-            Wait("Old version opened the isolated demo", () => Find(initial, "DemoConflict") != null);
+            Wait("Old version opened the isolated profile", () => team
+                ? Named(initial,"Справочник пока пуст") != null && Named(initial,"render99") == null
+                : Find(initial, "DemoConflict") != null);
             Invoke(Find(initial, "Updates")!);
             string State() => $"{Find(initial, "UpdateTitle")?.Current.Name} {Find(initial, "UpdateDetail")?.Current.Name}";
             Wait("Update screen offers the new release", () =>
@@ -71,18 +92,20 @@ internal static partial class ReleaseSmoke
                 }, 75);
             }
             Process? restarted = null;
-            Wait("Relaunched app restored the same demo profile", () =>
+            Wait(team ? "Upgraded subscriber discovers the team without reconfiguring the 1.3 profile" :
+                "Relaunched app restored the same demo profile", () =>
             {
                 restarted ??= TestProcess(folder,helper:false);
-                return restarted != null && Find(restarted, "DemoConflict") != null;
+                return restarted != null && (team ? Named(restarted,"render99") != null : Find(restarted, "DemoConflict") != null);
             }, 75);
             Wait("Helper and staging directory removed", () =>
                 !Directory.EnumerateDirectories(folder, UpdateStage.Prefix + "*").Any(), 20);
             Wait("Installed binary and unchanged trusted pointer and profile verified", () =>
                 Hash(_exe) == (rollback ? oldHash : newHash) && Hash(pointer) == pointerHash && Hash(stored.File) == settingsHash
-                && SettingsStore.Follow(pointer) is { Trusted:true } saved && saved.Profile.Installation == profile.Installation);
-            Invoke(Find(restarted!, "DemoConflict")!);
-            Wait("Relaunched monitor still responds to input", () => Named(restarted!, "Конфликт") != null);
+                && Hash(profile.AccountsFile) == catalogHash && SettingsStore.Follow(pointer) is { Trusted:true } saved && saved.Profile.Installation == profile.Installation);
+            Invoke(Find(restarted!, team ? "Accounts" : "DemoConflict")!);
+            Wait("Relaunched monitor still responds to input", () =>
+                Named(restarted!, team ? "Из общей папки · только чтение" : "Конфликт") != null);
             Console.WriteLine(rollback ? "PASS End-to-end rollback" : "PASS End-to-end upgrade");
             return 0;
         }

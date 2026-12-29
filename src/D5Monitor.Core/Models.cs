@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 namespace D5Monitor.Core;
 
 public enum Mode { Local, Demo, Shared }
+public enum TeamMode { Auto, Publish, Personal }
 public enum Place { Profile, Catalog, State, Exchange, Diagnostics, Export }
 
 public static class Names
@@ -83,6 +84,9 @@ public sealed class Profile
     [JsonRequired] public string Root { get; set; } = "";
     [JsonRequired] public Dictionary<Place, string> Overrides { get; set; } = [];
     [JsonRequired] public List<Computer> Expected { get; set; } = [];
+    // Omit the old default to keep the approval digest of existing profiles stable.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public TeamMode Team { get; set; }
     [JsonIgnore] public bool Demo => Mode == Mode.Demo;
     [JsonIgnore] public bool Shared => Mode == Mode.Shared;
     [JsonIgnore] public bool CatalogLocked => ReadOnlyCatalog.Length > 0;
@@ -113,6 +117,7 @@ public sealed class Profile
     {
         var old = Installation;
         Installation = Guid.NewGuid();
+        Team = TeamMode.Auto;
         PC = Machine = Environment.MachineName;
         Employee = New().Employee;
         Expected.RemoveAll(c => c.Id == old);
@@ -121,6 +126,9 @@ public sealed class Profile
     public Profile Copy() => JsonFile.Copy(this);
     public Profile CheckStructure()
     {
+        if (!Enum.IsDefined(Team) || !Shared && Team != TeamMode.Auto ||
+            Team == TeamMode.Publish && !string.IsNullOrEmpty(ReadOnlyCatalog))
+            throw new InputException("Публиковать можно только свой редактируемый список в режиме общей папки.");
         if (Format != 1 || !Enum.IsDefined(Mode) || Installation == Guid.Empty ||
             Overrides is null || Expected is null || Logs is null || Root is null || !Names.Label(Machine) ||
             Render is null || Launcher is null || LauncherLogs is null || ReadOnlyCatalog is null ||

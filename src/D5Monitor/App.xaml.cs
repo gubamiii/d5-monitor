@@ -277,7 +277,8 @@ public sealed partial class App : Application, IDisposable
         {
             var old = active?.Settings ?? _data;
             var frame = _window.Current;
-            bool locked = old.Profile.CatalogLocked || old.Profile.Demo;
+            bool fromFolder = frame?.Team?.FromFolder == true;
+            bool locked = old.Profile.CatalogLocked || old.Profile.Demo || fromFolder;
             var live = frame?.Inspection is { Failed: false, Uncertain: false, SignedOut: false } inspection
                 ? inspection.Detected : [];
             AccountList next;
@@ -289,8 +290,8 @@ public sealed partial class App : Application, IDisposable
             }
             else
             {
-                var d = new DirectoryWindow(_window, old.Catalog, frame?.Unbound ?? [], locked,
-                    live, frame?.SeenMailKeys, old.Profile);
+                var d = new DirectoryWindow(_window, fromFolder ? frame!.Team!.Catalog : old.Catalog,
+                    frame?.Unbound ?? [], locked, live, frame?.SeenMailKeys, old.Profile, fromFolder);
                 if (d.ShowDialog() != true) return;
                 next = d.Result;
             }

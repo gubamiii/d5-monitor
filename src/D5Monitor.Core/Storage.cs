@@ -34,7 +34,7 @@ public static class JsonFile
             System.Text.Unicode.UnicodeRanges.BasicLatin, System.Text.Unicode.UnicodeRanges.Cyrillic,
             System.Text.Unicode.UnicodeRanges.GeneralPunctuation),
         WriteIndented = true,
-        Converters = { new NamedEnum<Mode>(), new NamedEnum<Place>(), new NamedEnum<Observation>() }
+        Converters = { new NamedEnum<Mode>(), new NamedEnum<Place>(), new NamedEnum<Observation>(), new NamedEnum<TeamMode>() }
     };
     public static T Copy<T>(T value) => Decode<T>(Encode(value));
     public static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Options);
@@ -231,6 +231,8 @@ public static class SettingsStore
                 return true;
             });
         CheckSources(p);
+        if (p.Team == TeamMode.Publish)
+            At(p.Dir(Place.Exchange), () => { new TeamCatalog(p, plan.Approved).ValidatePublisher(); return true; });
         if (plan.Before != null && !plan.Before.SequenceEqual(JsonFile.Bytes(p.ConfigFile, 1024 * 1024)))
             throw new InputException("Профиль изменился. Откройте его повторно.");
         if (plan.OldPointer != null && !plan.OldPointer.SequenceEqual(JsonFile.Bytes(plan.LinkPath, 128 * 1024)))
@@ -307,7 +309,7 @@ public static class Diagnostics
         string safe = Paths.Destination(p, file);
         var name = Path.GetFileName(safe);
         if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
-            new[] { "profile.json", "demo.profile.json", "accounts.json", "demo.accounts.json" }
+            new[] { "profile.json", "demo.profile.json", "accounts.json", "demo.accounts.json", TeamCatalog.FileName }
                 .Contains(name, StringComparer.OrdinalIgnoreCase) ||
             name.EndsWith(".pointer.json", StringComparison.OrdinalIgnoreCase) ||
             NodeId.Parse(name.ToLowerInvariant()) != null || Paths.Same(safe, p.StateFile) ||

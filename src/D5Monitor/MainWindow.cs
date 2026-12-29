@@ -199,18 +199,22 @@ internal sealed class MainWindow : ThemedWindow
         item.MouseLeave += (_, _) => item.Background = ColorOf("Panel");
         return item;
     }
+    bool TeamList => _frame?.Team?.FromFolder == true;
+
     void Empty()
     {
         _slots = [];
         _rows.ItemsSource = null;
-        var title = _loaded == null ? "Настройте наблюдение" : "Справочник пока пуст";
+        var title = _loaded == null ? "Настройте наблюдение" :
+            TeamList ? "Список команды пока пуст" : "Справочник пока пуст";
         var empty = Stack(Txt(title, 18, "Ink", true));
         bool setup = _loaded == null || _loaded.Profile.CatalogLocked;
         var button = Id(Btn(setup ? "Открыть настройки" : "Добавить по почте",
             () => { if (setup) Settings?.Invoke(0); else MailRequested?.Invoke(); }, "Primary"),
             setup ? "EmptySettings" : "AddMailEmpty");
         button.HorizontalAlignment = HorizontalAlignment.Left;
-        empty.Children.Add(Under(button, 16));
+        if (TeamList) empty.Children.Add(Under(Hint("Добавьте аккаунты на ПК, который ведёт список."), 6));
+        else empty.Children.Add(Under(button, 16));
         empty.Margin = new(22, 28, 22, 28);
         _empty.Child = empty;
         _empty.VerticalAlignment = VerticalAlignment.Top;
@@ -218,7 +222,7 @@ internal sealed class MainWindow : ThemedWindow
     public void RefreshCatalog(Loaded settings)
     {
         _loaded = settings;
-        _addMail.Visibility = !settings.Profile.Demo && !settings.Profile.CatalogLocked
+        _addMail.Visibility = !settings.Profile.Demo && !settings.Profile.CatalogLocked && !settings.Profile.Shared
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -244,14 +248,17 @@ internal sealed class MainWindow : ThemedWindow
         if (_loaded == null) return;
         var now = DateTimeOffset.UtcNow;
         frame = Freshness.Refresh(frame, _loaded, now, out _deadline);
+        if (TeamList != (frame.Team?.FromFolder == true)) _empty.Child = null;
         _frame = frame;
         Displayed?.Invoke(frame);
         if (!IsVisible && !opening) return;
         var board = frame.Board;
-        _addMail.Visibility = board.Rows.Count > 0 && !_loaded.Profile.Demo && !_loaded.Profile.CatalogLocked
+        _addMail.Visibility = board.Rows.Count > 0 && !_loaded.Profile.Demo && !_loaded.Profile.CatalogLocked && !TeamList
             ? Visibility.Visible : Visibility.Collapsed;
         _available.Text = board.Total == 0 ? "Аккаунты" : $"Доступно {board.Available} из {board.Total}";
-        _coverage.Text = board.Coverage;
+        _coverage.Text = board.Coverage + (TeamList ? "  ·  Список из папки" :
+            _loaded.Profile.Team == TeamMode.Publish ? "  ·  Список на этом ПК" : "");
+        _accountButton.ToolTip = TeamList ? "Список из общей папки · только чтение" : null;
         _summary.Text = board.Complete || board.Summary.Length == 0 ? "" : board.Summary;
         if (_summary.Text != "" && board.Connected < board.Expected && !_loaded.Profile.Shared)
             _summary.Text = "Неполный охват. " + _summary.Text;
@@ -262,13 +269,14 @@ internal sealed class MainWindow : ThemedWindow
         _error.Text = frame.Error;
         _error.ToolTip = frame.Error.Length == 0 ? null : frame.Error;
         if (frame.Unbound.Count > 0 && _error.Text == "")
-            _error.Text = _loaded.Profile.CatalogLocked ? "Аккаунта нет в готовом списке. Проверьте справочник." :
+            _error.Text = TeamList ? "Вход не распознан. Проверьте список на основном ПК." :
+                _loaded.Profile.CatalogLocked ? "Аккаунта нет в готовом списке. Проверьте справочник." :
                 frame.Inspection.Detected.Any(d => d.MailKey != null && frame.Unbound.Contains(d.Id))
                 ? "Вход подтверждён. Добавьте почту или привяжите ID."
                 : "D5 подтвердил только ID. Привяжите его в справочнике.";
         _error.Margin = _error.Text == "" ? new(0) : new(0, 0, 0, 12);
         _bind.Content = frame.MailConflict ? "Сверить записи…" : "Привязать ID…";
-        _bind.Visibility = (frame.Unbound.Count > 0 || frame.MailConflict) && !_loaded.Profile.CatalogLocked
+        _bind.Visibility = (frame.Unbound.Count > 0 || frame.MailConflict) && !_loaded.Profile.CatalogLocked && !TeamList
             ? Visibility.Visible : Visibility.Collapsed;
         _updated.Text = "Проверено " + Names.Time(frame.Timestamp);
         _demo.ToolTip = frame.DemoMessage;

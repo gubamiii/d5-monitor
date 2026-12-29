@@ -39,6 +39,7 @@ public sealed class Exchange
         var directory = Paths.Guard(_dir, _network);
         foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.TopDirectoryOnly))
         {
+            if (string.Equals(Path.GetFileName(path), TeamCatalog.FileName, StringComparison.OrdinalIgnoreCase)) continue;
             if (++count > Fleet.MaxNodes) throw new InputException("Слишком много файлов обмена.");
             if (NodeId.Parse(Path.GetFileName(path)) is not NodeId node || node == _me) continue;
             try

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using System.Text;
 
 namespace D5Monitor.Core;
 
@@ -41,6 +40,7 @@ public sealed record Frame(DateTimeOffset Timestamp, Board Board, Inspection Ins
 {
     internal IReadOnlySet<string>? SeenMailKeys { get; init; }
     internal bool MailConflict { get; init; }
+    internal TeamView? Team { get; init; }
 }
 
 public static class Recognizer
@@ -77,14 +77,17 @@ public sealed class MonitorSession : IDisposable
     readonly Fleet _fleet = new();
     readonly Simulation? _demo;
     readonly Exchange? _exchange;
+    readonly TeamCatalog? _team;
+    TeamView? _activeTeam;
+    AccountList? _indexed;
     readonly ISource? _source;
     readonly Queue<Scenario> _events = new();
     readonly object _gate = new();
     readonly SemaphoreSlim _wake = new(0, 1);
     readonly SemaphoreSlim _cycle = new(1, 1);
     readonly string? _scope;
-    readonly Dictionary<string, string> _keys;
-    readonly HashSet<string> _imported;
+    Dictionary<string, string> _keys = new(StringComparer.Ordinal);
+    HashSet<string> _imported = new(StringComparer.Ordinal);
     HashSet<string> _seenMailKeys = new(StringComparer.Ordinal);
     DateTimeOffset _lastBindFailure;
     volatile bool _editing;
@@ -112,10 +115,6 @@ public sealed class MonitorSession : IDisposable
     {
         _settings = settings;
         _p = settings.Profile;
-        _keys = settings.Catalog.Accounts.Where(a => a.D5Id.Length > 0)
-            .ToDictionary(a => a.D5Id, a => a.Key, StringComparer.Ordinal);
-        _imported = settings.Catalog.Accounts.Where(a => MailCatalog.IsMailKey(a.Key))
-            .Select(a => a.Key).ToHashSet(StringComparer.Ordinal);
         using var current = Process.GetCurrentProcess();
         _session = session ?? current.SessionId;
         if (_p.Demo)
@@ -126,8 +125,8 @@ public sealed class MonitorSession : IDisposable
         if (_p.Shared)
         {
             _exchange = new(_p, _session, settings.Approved);
-            _scope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                _p.Dir(Place.Exchange).TrimEnd('\\').ToUpperInvariant() + "\n" + settings.Approved?.Target)));
+            _scope = TeamCatalog.Scope(_p, settings.Approved);
+            if (_p.Team != TeamMode.Personal) _team = new(_p, settings.Approved);
         }
         List<JournalPosition> positions = [];
         List<JournalHead> heads = [];
@@ -151,16 +150,17 @@ public sealed class MonitorSession : IDisposable
                     throw new InputException("Некорректный снимок.");
                 // Earlier versions stored an ID and a full path. Only an already-bound alias is
                 // used in new snapshots. A restored position never proves login or supplies a path to open.
+                var savedCatalog = _team?.Cached(settings.Catalog) ?? settings.Catalog;
                 positions = cp.Positions.Select(x => x with
                 {
                     VerifiedId = x.AccountKey == null ? x.VerifiedId :
-                        settings.Catalog.Accounts.FirstOrDefault(a => a.Key == x.AccountKey)?.D5Id
+                        savedCatalog.Accounts.FirstOrDefault(a => a.Key == x.AccountKey)?.D5Id
                 }).ToList();
                 heads = cp.Heads ?? [];
                 _fleet.Restore(cp.History.Where(x => _p.Shared && (cp.ExchangeScope == null || cp.ExchangeScope == _scope) ||
                     (x.Pulse.Installation == _p.Installation && x.Pulse.Session == _session)));
                 if (_p.Shared && cp.ExchangeScope == _scope && cp.SeenMailKeys != null)
-                    _seenMailKeys.UnionWith(cp.SeenMailKeys.Where(_imported.Contains));
+                    _seenMailKeys.UnionWith(cp.SeenMailKeys);
             }
         }
         catch (Exception) { _checkpointBad = true; positions = []; heads = []; }
@@ -212,9 +212,9 @@ public sealed class MonitorSession : IDisposable
                     Log(Diagnostics.Fault.Refresh, e);
                     FlushDiagnostics(DateTimeOffset.UtcNow);
                     _fleet.Begin();
-                    Changed?.Invoke(new(DateTimeOffset.UtcNow, StatusEngine.Calculate(_p, _settings.Catalog,
+                    Changed?.Invoke(new(DateTimeOffset.UtcNow, StatusEngine.Calculate(_p, _activeTeam?.Catalog ?? _settings.Catalog,
                         _fleet.Views(DateTimeOffset.UtcNow, _p.TimeoutSeconds), DateTimeOffset.UtcNow, false),
-                        Inspection.Empty, "Наблюдение прервано. " + Paths.Error(e), "", []));
+                        Inspection.Empty, "Наблюдение прервано. " + Paths.Error(e), "", []) { Team = _activeTeam });
                 }
                 finally { _cycle.Release(); }
                 int delay = Math.Max(50, 1000 - (int)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
@@ -277,23 +277,38 @@ public sealed class MonitorSession : IDisposable
         VerifiedId = null, MailKey = null, MailConflict = false
     };
 
-    // The local catalog is the only persistent ID map. Never edit a borrowed list
-    // or a catalog while the user is editing it; still recognize the live pair.
-    bool SaveBindings(AccountList next, DateTimeOffset now)
+    // The local list remains the source of settings and edits. The team view only
+    // replaces the rows used to recognize and present sessions on a subscriber.
+    void IndexCatalog(AccountList catalog)
     {
-        if (ReferenceEquals(next, _settings.Catalog) || _p.CatalogLocked || _editing) return true;
+        if (ReferenceEquals(_indexed, catalog)) return;
+        _keys = catalog.Accounts.Where(a => a.D5Id.Length > 0)
+            .ToDictionary(a => a.D5Id, a => a.Key, StringComparer.Ordinal);
+        _imported = catalog.Accounts.Where(a => MailCatalog.IsMailKey(a.Key))
+            .Select(a => a.Key).ToHashSet(StringComparer.Ordinal);
+        if (_seenMailKeys.Any(k => !_imported.Contains(k)))
+            _seenMailKeys = _seenMailKeys.Where(_imported.Contains).ToHashSet(StringComparer.Ordinal);
+        _indexed = catalog;
+    }
+
+    bool SaveBindings(AccountList original, AccountList next, DateTimeOffset now)
+    {
+        bool subscribed = _activeTeam?.FromFolder == true;
+        if (ReferenceEquals(next, original) || !subscribed && (_p.CatalogLocked || _editing)) return true;
         if (now >= _lastBindFailure && now - _lastBindFailure < TimeSpan.FromSeconds(5)) return false;
         try
         {
-            SettingsStore.SaveCatalog(_settings, next);
-            foreach (var item in next.Accounts)
-                if (item.D5Id.Length > 0) _keys[item.D5Id] = item.Key;
-            _settings = _settings with { Catalog = next };
-            _catalogChecked = default;
+            if (subscribed) _team!.Remember(next);
+            else
+            {
+                SettingsStore.SaveCatalog(_settings, next);
+                _settings = _settings with { Catalog = next };
+                _catalogChecked = default;
+            }
             _lastBindFailure = default;
             return true;
         }
-        catch (Exception ex) when (ex is InputException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InputException or IOException or UnauthorizedAccessException or CryptographicException)
         {
             _lastBindFailure = now;
             Log(Diagnostics.Fault.Store, ex);
@@ -353,17 +368,29 @@ public sealed class MonitorSession : IDisposable
             _warnings.Add("Справочник недоступен или изменён. Проверьте путь — " + _p.AccountsFile);
             report = report with { Failed = true, SignedOut = false, Detected = [] };
         }
-        var matches = MailBindings.Resolve(_settings.Catalog, report);
+        _activeTeam = _team?.Refresh(_settings.Catalog, now, catalogOk && !_cancel.IsCancellationRequested);
+        bool ready = _activeTeam?.Healthy != false;
+        if (!ready)
+        {
+            _warnings.Add(_activeTeam!.Problem);
+            // Keep recognized active sessions visible without learning or advertising
+            // availability against an unavailable or unverified list.
+            report = report with { Failed = true, SignedOut = false };
+        }
+        var catalog = _activeTeam?.Catalog ?? _settings.Catalog;
+        var matches = MailBindings.Resolve(catalog, report);
         if (matches.Conflicts != null)
             _warnings.Add("Почта и ID не совпадают. Проверьте записи в справочнике.");
-        if (!SaveBindings(matches.Catalog, now))
+        if (!SaveBindings(catalog, matches.Catalog, now))
         {
             _warnings.Add("Не удалось сохранить ID. Проверьте доступ к справочнику.");
             report = report with { Uncertain = true };
         }
+        if (_activeTeam != null) _activeTeam = _activeTeam with { Catalog = matches.Catalog };
+        IndexCatalog(matches.Catalog);
         var pulse = Recognizer.BuildPulse(_p, matches.Catalog, _session, matches.Filter(report), now);
         _fleet.Receive(pulse, now);
-        bool connected = true;
+        bool connected = ready;
         if (_exchange != null && !_cancel.IsCancellationRequested)
         {
             try { _exchange.Publish(pulse); }
@@ -430,7 +457,7 @@ public sealed class MonitorSession : IDisposable
         return new(now, board, report, string.Join(" · ", _warnings),
             "", report.Detected.Select(d => d.Id).Distinct().Where(id =>
                 !matches.Catalog.Accounts.Exists(a => a.D5Id == id) && matches.Conflicts?.Contains(id) != true).ToList())
-            { SeenMailKeys = _seenMailKeys, MailConflict = matches.Conflicts != null };
+            { SeenMailKeys = _seenMailKeys, MailConflict = matches.Conflicts != null, Team = _activeTeam };
     }
     public void Dispose()
     {

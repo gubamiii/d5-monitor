@@ -6,12 +6,12 @@ internal sealed partial class Wizard
     {
         if (!Paths.IsNetwork(path)) return null;
         if (!_p.Shared || place != Place.Exchange)
-            throw new InputException("Сетевой путь разрешён только для статусов в режиме общей папки.");
+            throw new InputException("Сетевой путь доступен только в режиме общей папки.");
         if (_approved != null && Paths.Same(_approved.Root, path) && _approved.Matches(path)) return _approved;
         var approval = ShareGrant.ForConfirmation(path);
         string prompt = _networkImport ? "Сетевой адрес из профиля" : "Разрешить сетевой обмен?";
         if (!Confirm(this, prompt,
-            $"{path}\n\nWindows обратится к этому адресу с вашей учётной записью. Здесь будут храниться имена сотрудников и ПК, ключи аккаунтов и время активности. Подтверждайте только доверенную папку.", "Разрешить"))
+            $"{path}\n\nWindows обратится к этому адресу с вашей учётной записью. Здесь хранятся статусы, имена сотрудников и ПК. Монитор может получить список команды или опубликовать названия и коды аккаунтов. Выбирайте только доверенную папку.", "Разрешить"))
             throw new InputException("Доступ к сети не подтверждён.");
         return _approved = approval;
     }
@@ -21,6 +21,7 @@ internal sealed partial class Wizard
     {
         var box = Field(initial, caption);
         if (root) Id(box, "DataRoot");
+        if (place == Place.Exchange) Id(box, "ExchangePath");
         var result = Txt("", 12.5, "Muted");
         var actions = new List<FrameworkElement>();
         bool folder = kind == Pick.Directory;
@@ -120,9 +121,65 @@ internal sealed partial class Wizard
         if (remove != null) actions.Add(Small("×", remove));
         return Under(Stack(label, Under(Pair(box, Row(actions.ToArray()), 7), 5), result), 13);
     }
+    void TeamOptions()
+    {
+        var modes = new Dictionary<TeamMode, Button>();
+        var caption = Hint("");
+        void Selection()
+        {
+            foreach (var (mode, b) in modes)
+            {
+                b.Background = ColorOf(_p.Team == mode ? "MintDark" : "Panel");
+                b.Foreground = ColorOf(_p.Team == mode ? "Mint" : "Ink");
+                b.BorderBrush = ColorOf(_p.Team == mode ? "Mint" : "Edge");
+            }
+            caption.Text = _p.Team switch
+            {
+                TeamMode.Publish when InitialCatalog?.Accounts.Count > 0 =>
+                    $"К публикации — {InitialCatalog.Accounts.Count(a => MailCatalog.IsMailKey(a.Key))}. Коллеги увидят названия и коды.",
+                TeamMode.Publish => "Добавленные по почте аккаунты появятся у всей команды.",
+                TeamMode.Personal => "В папку передаются только статусы.",
+                _ => "Список появится автоматически. Локальные записи сохранятся отдельно."
+            };
+        }
+        Button Option(TeamMode mode, string text)
+        {
+            var b = Id(Btn(text, () => { _p.Team = mode; Selection(); }), "Team" + mode);
+            b.Padding = new(10, 5, 10, 5);
+            b.FontSize = 14;
+            if (mode == TeamMode.Publish && _p.CatalogLocked)
+            {
+                b.IsEnabled = false;
+                b.ToolTip = "На шаге «Источники» отключите готовый список для чтения.";
+                ToolTipService.SetShowOnDisabled(b, true);
+            }
+            modes.Add(mode, b);
+            return b;
+        }
+        var folder = PathRow("Общая папка", _p.Dir(Place.Exchange), Pick.Directory,
+            path => _p.Overrides[Place.Exchange] = path, Place.Exchange);
+        var path = _fields[Place.Exchange];
+        path.TextChanged += (_, _) =>
+        {
+            // Moving a publisher must never silently expose the list to another share.
+            if (_p.Team == TeamMode.Publish && _previousPublication != null &&
+                !Paths.Same(_previousPublication, path.Text))
+            {
+                _p.Team = TeamMode.Auto;
+                Selection();
+            }
+        };
+        _body.Children.Add(folder);
+        var choices = Row(Option(TeamMode.Auto, "Из общей папки"),
+            Option(TeamMode.Publish, "Вести на этом ПК"), Option(TeamMode.Personal, "Только свой"));
+        _body.Children.Add(Under(Txt("Список аккаунтов", 14, "Ink", true), 8));
+        _body.Children.Add(Under(choices, 7));
+        _body.Children.Add(Under(caption, 7));
+        Selection();
+    }
+
     void Destinations()
     {
-
         var details = Stack();
         var list = Stack();
         void Summary()
@@ -130,6 +187,7 @@ internal sealed partial class Wizard
             list.Children.Clear();
             foreach (var key in _p.Destinations())
             {
+                if (_p.Shared && key == Place.Exchange) continue;
                 string path = key == Place.Profile ? _p.ConfigFile : key == Place.Catalog ? _p.AccountsFile :
                     key == Place.State ? _p.StateFile : _p.Dir(key);
                 var name = Txt(key.Caption(), 13, "Muted", true);
@@ -144,6 +202,7 @@ internal sealed partial class Wizard
                 if (!_p.Overrides.ContainsKey(key)) update();
             Summary();
         }, root: true);
+        if (_p.Shared) TeamOptions();
         _body.Children.Add(root);
         _body.Children.Add(Check("Журнал ошибок (до 256 КБ)", _p.ErrorLog, value =>
         {
@@ -157,7 +216,8 @@ internal sealed partial class Wizard
         }));
         foreach (var place in _p.Destinations())
         {
-            details.Children.Add(PathRow(place.Caption() + (_p.Shared && place == Place.Exchange ? " (UNC или диск)" : ""),
+            if (_p.Shared && place == Place.Exchange) continue;
+            details.Children.Add(PathRow(place.Caption(),
                 _p.Dir(place), Pick.Directory, path =>
                 {
                     _p.Overrides[place] = path;
@@ -233,7 +293,12 @@ internal sealed partial class Wizard
             _body.Children.Add(Under(Hint($"Ожидаемых ПК — {_p.Expected.Count}. Обновление каждые {_p.EverySeconds} с, потеря связи через {_p.TimeoutSeconds} с.")));
         }
         if (_p.Shared)
-            _body.Children.Add(Under(Txt("В общую папку попадут имена, ключи аккаунтов и время активности.", 13, "Amber")));
+            _body.Children.Add(Under(Txt(_p.Team switch
+            {
+                TeamMode.Publish => "В папку попадут названия и коды аккаунтов. По умолчанию в названии видна часть адреса до @.",
+                TeamMode.Personal => "Обмен только статусами. Список остаётся на этом ПК.",
+                _ => "Список команды загрузится из общей папки автоматически."
+            }, 14, _p.Team == TeamMode.Publish ? "Amber" : "Muted")));
         _body.Children.Add(Under(Hint("При сохранении проверим запись временным файлом.")));
     }
 
@@ -267,12 +332,13 @@ internal sealed partial class Wizard
             _notice.Text = "Проверяем выбранные пути…";
             _next.IsEnabled = _back.IsEnabled = false;
             var draft = _p.Copy();
-            var plan = await Task.Run(() => SettingsStore.Prepare(draft, _pointer, approved, _editing, _initial));
+            var initial = InitialCatalog;
+            var plan = await Task.Run(() => SettingsStore.Prepare(draft, _pointer, approved, _editing, initial));
             if (!IsVisible || _page != 3) return;
             if (plan.Missing.Count != 0 && !Confirm(this, "Создать недостающие папки?",
                 string.Join("\n\n", plan.Missing), "Создать")) { _notice.Text = "Изменения не применены."; return; }
-            if (!plan.WriteCatalog && !draft.CatalogLocked && _initial != null &&
-                !plan.Catalog.Accounts.SequenceEqual(_initial.Accounts) && !Confirm(this, "Использовать существующий список?",
+            if (!plan.WriteCatalog && !draft.CatalogLocked && initial != null &&
+                !plan.Catalog.Accounts.SequenceEqual(initial.Accounts) && !Confirm(this, "Использовать существующий список?",
                     "В этой папке уже есть справочник. Сохранённые записи останутся без изменений.\n" + draft.AccountsFile, "Использовать"))
                 return;
             _busy = true;

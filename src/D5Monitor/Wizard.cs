@@ -19,10 +19,13 @@ internal sealed partial class Wizard : ThemedWindow
     string? _editing;
     Profile _p;
     AccountList? _initial;
+    AccountList? _localMail;
+    AccountList? InitialCatalog => _initial ?? (_p.Team == TeamMode.Publish && _editing == null ? _localMail : null);
     int _page;
     ShareGrant? _approved;
     bool _busy;
     bool _advanced;
+    readonly string? _previousPublication;
     bool _showCatalogPath;
     bool _networkImport;
     bool? _startup;
@@ -42,6 +45,8 @@ internal sealed partial class Wizard : ThemedWindow
         _status = notice;
         _p = (recovered ?? current?.Profile)?.Copy() ?? Profile.New();
         _initial = current?.Catalog;
+        _previousPublication = current?.Profile.Team == TeamMode.Publish ? current.Profile.Dir(Place.Exchange) : null;
+        if (recovered != null && _p.Team == TeamMode.Publish) _p.Team = TeamMode.Auto;
         _editing = origin ?? current?.File;
         _approved = recovered == null && _p.Shared ? current?.Approved : null;
         _networkImport = recovered != null;
@@ -114,7 +119,7 @@ internal sealed partial class Wizard : ThemedWindow
             {
                 Mode.Local => "Локальные журналы D5",
                 Mode.Demo => "Четыре тестовых ПК без запуска D5",
-                _ => "Обмен статусами с другими компьютерами"
+                _ => "Список аккаунтов и статусы команды"
             };
             bool chosen = _p.Mode == mode;
             var icon = new Border { Child = Glyph(mode.ToString(), 23, chosen ? "Mint" : "Muted"),
@@ -135,7 +140,7 @@ internal sealed partial class Wizard : ThemedWindow
         var open = Small("Открыть профиль…", async () => await OpenProfile());
         var create = Small("Создать новый", () =>
         {
-            _drafts.Clear(); _editing = null; _initial = null;
+            _drafts.Clear(); _editing = null; _initial = null; _localMail = null;
             SetProfile(Profile.New(_p.Mode), null, null, false);
             _p.Root = Path.Combine(_p.Root, _p.Installation.ToString("N")[..8]);
             _status = "Выбран новый профиль. Прежние файлы сохранятся.";
@@ -169,6 +174,10 @@ internal sealed partial class Wizard : ThemedWindow
                 p.Employee = _p.Employee; p.PC = _p.PC;
                 p.Render = _p.Render; p.Launcher = _p.Launcher; p.Logs = [.. _p.Logs]; p.LauncherLogs = _p.LauncherLogs;
             }
+            // A new shared profile on this PC can start from the addresses the user
+            // already entered locally. Nothing is published in the default mode.
+            _localMail = p.Shared && _p.Mode == Mode.Local && !_p.CatalogLocked && _initial != null
+                ? new AccountList(1, _initial.Accounts.Where(a => MailCatalog.IsMailKey(a.Key)).ToList()) : null;
             SetProfile(p, null, null, false);
         }
         ShowStep(0);
@@ -183,6 +192,7 @@ internal sealed partial class Wizard : ThemedWindow
         p.Overrides.Clear();
         p.Render = p.Launcher = p.LauncherLogs = p.ReadOnlyCatalog = "";
         p.Logs.Clear();
+        _localMail = null;
         SetProfile(p, null, null, false);
         _status = "Новый ID создан. Для этой установки заново выберите журналы и справочник.";
         ShowStep(0);
@@ -197,6 +207,8 @@ internal sealed partial class Wizard : ThemedWindow
             var p = await Task.Run(() => SettingsStore.ReadProfile(file, context));
             if (!IsVisible || _busy) return;
             _drafts.Clear();
+            _localMail = null;
+            if (p.Team == TeamMode.Publish) p.Team = TeamMode.Auto;
             SetProfile(p, file, null, true);
             _status = "Профиль открыт для проверки. Подтвердите пути до начала наблюдения.";
             ShowStep(0);
@@ -241,14 +253,20 @@ internal sealed partial class Wizard : ThemedWindow
         if (_p.CatalogLocked || _showCatalogPath)
         {
             _body.Children.Add(PathRow("Справочник JSON (только чтение)", _p.ReadOnlyCatalog, Pick.Json,
-                x => { _p.ReadOnlyCatalog = x; if (x.Length > 0) _initial = null; },
+                x =>
+                {
+                    _p.ReadOnlyCatalog = x;
+                    if (x.Length == 0) return;
+                    _initial = null;
+                    if (_p.Shared) _p.Team = TeamMode.Personal;
+                },
                 remove: () => { _p.ReadOnlyCatalog = ""; _showCatalogPath = false; ShowStep(1); }));
         }
-        else if (_initial?.Accounts.Count > 0) _body.Children.Add(Under(Hint($"Записей в справочнике — {_initial.Accounts.Count}"), 7));
+        else if (InitialCatalog?.Accounts.Count > 0) _body.Children.Add(Under(Hint($"Записей в справочнике — {InitialCatalog.Accounts.Count}"), 7));
     }
     void CreateCatalog()
     {
-        var dlg = new DirectoryWindow(this, _initial ?? AccountList.Empty, [], false);
+        var dlg = new DirectoryWindow(this, InitialCatalog ?? AccountList.Empty, [], false);
         if (dlg.ShowDialog() != true) return;
         _initial = dlg.Result;
         _showCatalogPath = false;

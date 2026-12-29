@@ -17,8 +17,8 @@ internal static partial class Program
     static int Main(string[] args)
     {
         if (args is ["--release", string exe]) return ReleaseSmoke.Run(exe);
-        if (args is ["--upgrade", var previous, var current, "success" or "rollback"])
-            return ReleaseSmoke.Upgrade(previous, current, args[3] == "rollback");
+        if (args is ["--upgrade", var previous, var current, "success" or "rollback" or "team"])
+            return ReleaseSmoke.Upgrade(previous, current, args[3] == "rollback", args[3] == "team");
         // A WPF Application posts Startup as soon as the dispatcher is pumped.
         // Load only the same styles; never start the production tray or read the default pointer.
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -170,6 +170,7 @@ internal static partial class Program
         Show(main);
         UpdateChecks(main);
         ImportChecks(main);
+        TeamChecks(main);
         var p = Profile.New(Mode.Demo); p.Root = root;
         var settings = new Loaded(p, Simulation.Catalog, p.ConfigFile, null);
         using var s = new MonitorSession(settings, (_,_,_) => throw new Exception("Demo tried to inspect a process"));

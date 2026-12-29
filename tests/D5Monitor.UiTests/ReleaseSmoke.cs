@@ -310,6 +310,7 @@ internal static partial class ReleaseSmoke
             EnterMail();
             SharedInstances();
             SharedInstances(byMail:true);
+            TeamFolder();
             Console.WriteLine("Release smoke tests passed"); return 0;
         }
         catch (Exception e) { Console.WriteLine(e); return 1; }

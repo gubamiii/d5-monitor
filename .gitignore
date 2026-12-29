@@ -19,5 +19,7 @@ dist/
 profile.json
 accounts.json
 D5Monitor-team-*.json
+D5Monitor-team.json
+*.d5cache
 state.json
 .d5-update-*/
