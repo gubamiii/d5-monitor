@@ -65,6 +65,13 @@ internal static class Ui
         cb.Click += (_, _) => toggle(cb.IsChecked == true);
         return cb;
     }
+    public static Expander Details(string title, string id, UIElement child, bool open = false)
+    {
+        var fold = Id(new Expander { Header = title, Content = child, IsExpanded = open,
+            Style = Theme("Details"), Margin = Top(14) }, id);
+        AutomationProperties.SetName(fold, title);
+        return fold;
+    }
     public static StackPanel Stack(params UIElement[] children)
     {
         var panel = new StackPanel();
@@ -135,6 +142,7 @@ internal static class Ui
             "Download" => "M12 3 V15 M7 10 L12 15 L17 10 M4 15 V20 H20 V15",
             "Folder" => "M2 5 H9 L11 8 H22 V20 H2 Z",
             "Arrow" => "M5 12 H19 M13 6 L19 12 L13 18",
+            "Down" => "M5 9 L12 16 L19 9",
             "Close" => "M5 5 L19 19 M5 19 L19 5",
             _ => "M12 3 V21 M3 12 H21"
         };
@@ -193,6 +201,12 @@ internal class ThemedWindow : Window
         SourceInitialized += (_, _) => DarkChrome(this);
         PreviewKeyDown += (_, e) =>
         {
+            if (e.Key == Key.Escape && e.OriginalSource is ComboBox { IsDropDownOpen: true } combo)
+            {
+                combo.IsDropDownOpen = false;
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Escape && IsVisible) { e.Handled = true; Close(); }
         };
     }

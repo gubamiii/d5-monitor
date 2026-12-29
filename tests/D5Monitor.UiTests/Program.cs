@@ -17,6 +17,7 @@ internal static partial class Program
     static int Main(string[] args)
     {
         if (args is ["--release", string exe]) return ReleaseSmoke.Run(exe);
+        if (args is ["--team", string candidate]) return ReleaseSmoke.Run(candidate, teamOnly: true);
         if (args is ["--upgrade", var previous, var current, "success" or "rollback" or "team"])
             return ReleaseSmoke.Upgrade(previous, current, args[3] == "rollback", args[3] == "team");
         // A WPF Application posts Startup as soon as the dispatcher is pumped.
@@ -150,7 +151,7 @@ internal static partial class Program
         Show(wizard);
         True(wizard.Step == 0 && wizard.Draft.Mode == Mode.Local, "Clean setup defaults to local");
         Shot(wizard, "wizard", true);
-        Press(wizard, "Next"); Shot(wizard, "sources");
+        Press(wizard, "Next"); Shot(wizard, "sources", true);
         True(wizard.Step == 1 && wizard.Draft.Logs.Count == 1, "Sources step");
         Press(wizard, "Next"); True(wizard.Step == 1, "Real sources required");
         wizard.Close();
@@ -160,10 +161,11 @@ internal static partial class Program
         True(wizard.Draft.Demo, "Demo selected");
         wizard.Draft.Root = root;
         Press(wizard, "Next"); Shot(wizard, "folders", true);
-        var full = Tree(wizard).OfType<TextBox>().Any(b => b.Text == wizard.Draft.ConfigFile && b.IsReadOnly);
-        True(full, "Long profile path available for copying");
         Press(wizard, "Next"); True(wizard.Step == 3, "Summary");
         Shot(wizard, "review");
+        Tree(wizard).OfType<Expander>().Single().IsExpanded = true; Pump();
+        var full = Tree(wizard).OfType<TextBox>().Any(b => b.IsVisible && b.Text == wizard.Draft.ConfigFile && b.IsReadOnly);
+        True(full, "Long profile path available for copying in the review");
         Press(wizard, "Cancel");
         True(!File.Exists(pointer), "Cancel leaves no profile pointer");
         var main = new MainWindow();

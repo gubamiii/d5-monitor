@@ -8,7 +8,6 @@ internal sealed class Picker : ThemedWindow
 {
     readonly Pick _kind;
     readonly Profile _profile;
-    readonly ShareGrant? _allowNetwork;
     readonly TextBox _address;
     readonly TextBox _name;
     readonly ListBox _entries = new();
@@ -22,12 +21,11 @@ internal sealed class Picker : ThemedWindow
     {
         public override string ToString() => Folder ? "[ Папка ]    " + Name : "                     " + Name;
     }
-    Picker(Window owner, Profile p, string initial, Pick kind, ShareGrant? approved) :
+    Picker(Window owner, Profile p, string initial, Pick kind) :
         base(kind is Pick.Save or Pick.Team ? "Сохранить как…" : "Обзор", 720, 548)
     {
         Owner = owner;
         _profile = p;
-        _allowNetwork = p.Shared && kind == Pick.Directory ? approved : null;
         _kind = kind;
         _address = Field(initial, "Открыть папку");
         bool saving = kind is Pick.Save or Pick.Team;
@@ -85,10 +83,10 @@ internal sealed class Picker : ThemedWindow
         {
             var result = await Task.Run(() =>
             {
-                var dir = Paths.Guard(path, _allowNetwork);
+                var dir = Paths.LocalOnly(path);
                 if (closest)
                     while (!Directory.Exists(dir) && Path.GetDirectoryName(dir) is string parent)
-                        dir = Paths.Guard(parent, _allowNetwork);
+                        dir = Paths.LocalOnly(parent);
                 List<Entry> entries = [];
                 foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", new EnumerationOptions {
                     RecurseSubdirectories = false, IgnoreInaccessible = false,
@@ -143,17 +141,83 @@ internal sealed class Picker : ThemedWindow
                 path = Path.Combine(_folder, _name.Text);
                 await Task.Run(() => Diagnostics.ReportFile(_profile, path));
             }
-            else await Task.Run(() => Paths.Guard(path, _allowNetwork));
+            else await Task.Run(() => Paths.LocalOnly(path));
             if (!IsVisible) return;
             Result = path;
             DialogResult = true;
         }
         catch (Exception ex) { _error.Text = Paths.Error(ex); }
     }
-    public static string? Select(Window owner, Profile p, string path, Pick kind, ShareGrant? approved = null)
+    public static string? Select(Window owner, Profile p, string path, Pick kind)
     {
-        var window = new Picker(owner, p, path, kind, approved);
+        var window = new Picker(owner, p, path, kind);
         return window.ShowDialog() == true ? window.Result : null;
+    }
+    // Explorer resolves the initial location before the user can approve it.
+    // Never seed the shell with text from an imported profile or a network path.
+    // Keep the local-only picker above for offline and demo setups.
+    internal static Microsoft.Win32.OpenFolderDialog FolderDialog(string localStart, string title) => new()
+    {
+        Title = title,
+        InitialDirectory = localStart,
+        Multiselect = false,
+        AddToRecent = false,
+        DereferenceLinks = false,
+        ClientGuid = new Guid("1b05c59d-9ec7-4b53-a19c-b1c0c53b7250")
+    };
+
+    internal static string DialogStart(string path, bool imported)
+    {
+        if (!imported && path.Length > 0)
+        {
+            try
+            {
+                if (!Paths.IsNetwork(path))
+                {
+                    string local = Paths.LocalOnly(path);
+                    if (Directory.Exists(local)) return local;
+                    if (File.Exists(local) && Path.GetDirectoryName(local) is string parent) return parent;
+                }
+            }
+            catch (Exception ex) when (ex is InputException or IOException or UnauthorizedAccessException) { }
+        }
+        return Path.GetPathRoot(Environment.SystemDirectory)!;
+    }
+
+    public static async Task<string?> BrowseWindows(Window owner, string path, bool imported, Pick kind,
+        bool exchange, bool singleLog)
+    {
+        string start = await Task.Run(() => DialogStart(path, imported));
+        if (!owner.IsVisible) return null;
+        string selected;
+        if (kind == Pick.Directory || kind == Pick.LogOrFolder && !singleLog)
+        {
+            string title = exchange ? "Выберите общую папку D5 Monitor" :
+                kind == Pick.LogOrFolder ? "Выберите папку журналов" : "Выберите локальную папку";
+            var dialog = FolderDialog(start, title);
+            if (dialog.ShowDialog(owner) != true) return null;
+            selected = dialog.FolderName;
+        }
+        else
+        {
+            var file = new Microsoft.Win32.OpenFileDialog
+            {
+                InitialDirectory = start, DereferenceLinks = false, AddToRecent = false, Multiselect = false,
+                CheckFileExists = true, RestoreDirectory = true,
+                Filter = kind switch
+                {
+                    Pick.Exe => "Программа (*.exe)|*.exe",
+                    Pick.Json => "Справочник (*.json)|*.json",
+                    _ => "Журнал (*.log)|*.log"
+                }
+            };
+            if (file.ShowDialog(owner) != true) return null;
+            selected = file.FileName;
+        }
+        // This only checks syntax and drive type. A selection does not grant network access.
+        if (Paths.IsNetwork(selected) && !exchange)
+            throw new InputException("Выберите локальный путь. В сети можно хранить только общую папку.");
+        return selected;
     }
     public static async Task Open(Window owner, string path, ShareGrant? allowNetwork)
     {

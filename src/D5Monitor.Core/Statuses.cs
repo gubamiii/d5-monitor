@@ -166,7 +166,10 @@ public enum Availability { Free, Busy, Conflict, Unknown, Lost, Incomplete, Unbo
 public sealed record TableRow(string Account, Availability Kind, string Status, string Employee,
     string PC, string Since, string Updated, string Reason);
 public sealed record Board(List<TableRow> Rows, int Available, int Total, int Connected, int Expected,
-    bool Complete, string Coverage, string Summary, IReadOnlyList<NodeView> Nodes);
+    bool Complete, string Coverage, string Summary, IReadOnlyList<NodeView> Nodes)
+{
+    public int Discovered { get; init; }
+}
 
 public static class StatusEngine
 {
@@ -220,7 +223,11 @@ public static class StatusEngine
         if (unknown.Count > 0) reasons.Add("D5 запущен, аккаунт не определён");
         if (unmatched) reasons.Add("Ключи справочников различаются");
         string reason = string.Join(". ", reasons);
-        string coverage = local ? "Только этот ПК" : $"На связи {count} из {expected.Count} ПК";
+        // A fresh peer already contributes occupancy, even before the user chooses
+        // to require its presence. Count each installation once across sessions.
+        int discovered = profile.Shared ? live.Count - count : 0;
+        string coverage = local ? "Только этот ПК" :
+            $"На связи {count + discovered} из {expected.Count + discovered} ПК";
         var rows = new List<TableRow>(catalog.Accounts.Count);
         var fallback = oldest == null ? "—" : Names.Time(oldest.Value, now);
         int available = 0;
@@ -277,6 +284,7 @@ public static class StatusEngine
             rows.Add(new("—", Availability.Lost, "Нет связи", "—", pc.Name, "—", "—", "Ещё не получено данных."));
         if (complete) rows = rows.OrderByDescending(r => r.Kind == Availability.Free).ToList();
         return new(rows, available, catalog.Accounts.Count(a => a.Enabled), count, expected.Count, complete,
-            coverage, complete ? (local ? "Наблюдение работает" : "Все ожидаемые ПК на связи") : reason, nodes);
+            coverage, complete ? (local ? "Наблюдение работает" : "Все ожидаемые ПК на связи") : reason, nodes)
+            { Discovered = discovered };
     }
 }

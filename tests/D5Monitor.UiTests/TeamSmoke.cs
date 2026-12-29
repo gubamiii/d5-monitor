@@ -38,34 +38,95 @@ internal static partial class ReleaseSmoke
             $"MiniDumper::MiniDumper] pid : {self.Id}\nLoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugstr\n"+
             $"username: \"render41@example.invalid\"\nreponsedata: {json}\n"+
             "LoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success\n");
-        SettingsStore.Commit(SettingsStore.Prepare(b,pointerB,null),true);
-
         static void Set(Process child,string id,string path) =>
             ((ValuePattern)Find(child,id)!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(path);
 
+        void SelectInExplorer(Process child)
+        {
+            string Value() => ((ValuePattern)Find(child,"ExchangePath")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+            // UI Automation can expose a Win32 modal as an owned child of the WPF window.
+            AutomationElement? Dialog() => FindProperty(child,AutomationElement.ClassNameProperty,"#32770") ??
+                AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
+                    new PropertyCondition(AutomationElement.ProcessIdProperty,child.Id),
+                    new PropertyCondition(AutomationElement.ClassNameProperty,"#32770")));
+            AutomationElement? Command(string id) => Dialog()?.FindFirst(TreeScope.Descendants,new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
+                new PropertyCondition(AutomationElement.AutomationIdProperty,id)));
+            // The picker is seeded with a private temporary directory. No real
+            // folders, address bar history or network resources are selected.
+            Set(child,"ExchangePath",sandbox);
+            Invoke(Find(child,"BrowseExchange")!);
+            Wait("Browse opens the Windows folder dialog owned by this EXE",()=>Command("2")!=null);
+            Invoke(Command("2")!);
+            Wait("Cancelling Explorer leaves the draft unchanged",()=>Dialog()==null && Value()==sandbox);
+            Invoke(Find(child,"BrowseExchange")!);
+            AutomationElement? DirectoryItem() => Dialog()?.FindFirst(TreeScope.Descendants,new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem),
+                new PropertyCondition(AutomationElement.NameProperty,Path.GetFileName(folder))));
+            Wait("Explorer lists the isolated team folder",()=>DirectoryItem()!=null && Command("1")!=null);
+            ((SelectionItemPattern)DirectoryItem()!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+            Invoke(Command("1")!);
+            Wait("Windows returns the selected folder to the correct field",()=>Dialog()==null && Value()==folder);
+            Invoke(Find(child,"ExchangeActions")!);
+            Wait("Extra folder commands are in the path menu",()=>Named(child,"Проверить запись")!=null &&
+                Named(child,"Открыть в Проводнике")!=null);
+            Invoke(Named(child,"Проверить запись")!);
+            Wait("The optional write check succeeds and removes its file",()=>
+                Named(child,"Запись доступна. Временный файл удалён.")!=null && !Directory.EnumerateFileSystemEntries(folder).Any());
+        }
+
         void Connect(Process child, bool publish)
         {
-            Wait("A clean isolated instance opens its own settings",()=>Find(child,"Settings")?.Current.IsEnabled==true);
-            Invoke(Find(child,"Settings")!);
+            if (publish)
+            {
+                Wait("The user with a local catalog opens settings",()=>Find(child,"Settings")?.Current.IsEnabled==true);
+                Invoke(Find(child,"Settings")!);
+            }
             Wait("The folder mode is available",()=>Find(child,"ModeShared")!=null);
             Invoke(Find(child,"ModeShared")!);
             Invoke(Find(child,"Next")!);
-            Wait("Local D5 sources retained",()=>Find(child,"Discover")!=null);
-            Invoke(Find(child,"Next")!);
-            Wait("Exchange path is available on step 3 without advanced options",()=>
-                Find(child,"ExchangePath")?.Current.IsOffscreen==false && Find(child,"TeamAuto")!=null);
+            if (!publish)
+            {
+                AutomationElement? Field(string label) => Window(child)?.FindFirst(TreeScope.Descendants,new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit),
+                    new PropertyCondition(AutomationElement.NameProperty,label)));
+                Wait("A first-time colleague has only the required local D5 fields to fill",()=>
+                    Field("D5 Render (.exe)")?.Current.IsOffscreen==false && Field("Журналы D5 Render")?.Current.IsOffscreen==false &&
+                    Find(child,"Discover")!=null && !File.Exists(pointerB));
+                ((ValuePattern)Field("D5 Render (.exe)")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(b.Render);
+                ((ValuePattern)Field("Журналы D5 Render")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(source);
+                Invoke(Find(child,"Next")!);
+            }
+            Wait(publish ? "Configured D5 skips source selection" : "The new setup reaches the team page",()=>
+                Find(child,"ExchangePath")?.Current.IsOffscreen==false && Find(child,"TeamMode")!=null);
             // Set a private test root before allowing any path validation.
-            if (publish) Set(child,"DataRoot",Path.Combine(sandbox,"Основной ПК"));
-            Set(child,"ExchangePath",folder);
-            if (publish) Invoke(Find(child,"TeamPublish")!);
+            var expand=(ExpandCollapsePattern)Find(child,"StorageOptions")!.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+            expand.Expand();
+            Wait("Advanced settings retain the local root",()=>Find(child,"DataRoot")?.Current.IsOffscreen==false);
+            Set(child,"DataRoot",publish ? Path.Combine(sandbox,"Основной ПК") : b.Root);
+            expand.Collapse();
+            if (publish)
+            {
+                Set(child,"ExchangePath",folder);
+                var role=(ExpandCollapsePattern)Find(child,"TeamMode")!.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+                role.Expand();
+                AutomationElement? PublishOption() => Find(child,"TeamMode")!.FindFirst(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.AutomationIdProperty,"TeamPublish"));
+                Wait("Sharing roles are in one drop-down",()=>PublishOption()?.TryGetCurrentPattern(SelectionItemPattern.Pattern,out _) == true);
+                ((SelectionItemPattern)PublishOption()!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                if (role.Current.ExpandCollapseState!=ExpandCollapseState.Collapsed) role.Collapse();
+            }
+            else
+            {
+                Set(child,"Employee",b.Employee);
+                Set(child,"ComputerName",b.PC);
+                SelectInExplorer(child);
+            }
             Invoke(Find(child,"Next")!);
             Wait("Review selected team path",()=>Find(child,"Next")?.Current.Name=="Сохранить и начать");
             Invoke(Find(child,"Next")!);
-            if (publish)
-            {
-                Wait("New publisher creates only its local test directories",()=>Find(child,"Confirm")?.Current.Name=="Создать");
-                Invoke(Find(child,"Confirm")!);
-            }
+            Wait("New profile asks before creating the private folders",()=>Find(child,"Confirm")?.Current.Name=="Создать");
+            Invoke(Find(child,"Confirm")!);
             Wait("Folder settings committed with the selected role",()=>
                 Find(child,"Next")==null && SettingsStore.Follow(publish?pointerA:pointerB) is {Trusted:true} saved &&
                 saved.Profile.Team==(publish?TeamMode.Publish:TeamMode.Auto) && saved.Profile.Dir(Place.Exchange)==folder);
@@ -73,8 +134,10 @@ internal static partial class ReleaseSmoke
 
         var receiver=Start(pointerB);
         Connect(receiver,false);
+        b=SettingsStore.Follow(pointerB)!.Value.Profile;
         Wait("Empty shared folder stays unpublished until the owner opts in",()=>
-            !File.Exists(shared) && Find(receiver,"Bind")?.Current.IsOffscreen==false);
+            !File.Exists(shared) && Named(receiver,"Ждём список из общей папки. Проверьте настройки на основном ПК.")!=null &&
+            Find(receiver,"Bind")?.Current.IsOffscreen!=false && Find(receiver,"AddMail")?.Current.IsOffscreen!=false);
         var owner=Start(pointerA);
         Connect(owner,true);
         Wait("Addresses entered locally are published once on switching to the shared profile",()=>
@@ -84,6 +147,21 @@ internal static partial class ReleaseSmoke
             Named(receiver,"render41")!=null && Named(receiver,"render42")!=null && Named(receiver,"Занят")!=null &&
             Named(receiver,"Ожидает входа")!=null && Find(receiver,"AddMail")?.Current.IsOffscreen!=false);
         Wait("The owner sees the other computer's occupied account",()=>Named(owner,"Занят")!=null);
+        Wait("Both sides already see two computers without a manual ID",()=>
+            Named(owner,"На связи 2 из 2 ПК  ·  Основной ПК")!=null && Named(receiver,"На связи 2 из 2 ПК  ·  Список из папки")!=null);
+        void AddPeer(Process child,string pointer,Guid peer)
+        {
+            Invoke(Find(child,"Computers")!);
+            string add="AddComputer-"+peer.ToString("N");
+            Wait("Discovered PC offered by name",()=>Find(child,add)!=null);
+            Invoke(Find(child,add)!);
+            Wait("Requested PC selected",()=>Find(child,add)==null && Find(child,"SaveComputers")!=null);
+            Invoke(Find(child,"SaveComputers")!);
+            Wait("Remembered two-PC roster survives the settings change",()=>Find(child,"SaveComputers")==null &&
+                SettingsStore.Follow(pointer)?.Profile.Expected.Any(c=>c.Id==peer)==true && Named(child,"Занят")!=null);
+        }
+        AddPeer(owner,pointerA,b.Installation);
+        AddPeer(receiver,pointerB,SettingsStore.Follow(pointerA)!.Value.Profile.Installation);
         Invoke(Find(owner,"AddMail")!);
         Wait("Only the owner edits the synced catalog",()=>Find(owner,"MailInput")!=null);
         Set(owner,"MailInput","render43@example.invalid");

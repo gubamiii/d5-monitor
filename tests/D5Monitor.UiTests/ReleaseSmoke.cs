@@ -297,19 +297,22 @@ internal static partial class ReleaseSmoke
         });
         End(pb); End(pa);
     }
-    public static int Run(string exe)
+    public static int Run(string exe, bool teamOnly = false)
     {
         try
         {
             _exe = Paths.LocalOnly(Path.GetFullPath(exe));
             Directory.CreateDirectory(Paths.LocalOnly(Root));
-            CleanStart();
-            DemoStart();
-            PortableAndRecovery();
-            FirstBinding();
-            EnterMail();
-            SharedInstances();
-            SharedInstances(byMail:true);
+            if (!teamOnly)
+            {
+                CleanStart();
+                DemoStart();
+                PortableAndRecovery();
+                FirstBinding();
+                EnterMail();
+                SharedInstances();
+                SharedInstances(byMail:true);
+            }
             TeamFolder();
             Console.WriteLine("Release smoke tests passed"); return 0;
         }

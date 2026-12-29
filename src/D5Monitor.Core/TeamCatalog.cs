@@ -58,7 +58,7 @@ internal sealed class TeamCatalog
             p.Dir(Place.Exchange).TrimEnd('\\').ToUpperInvariant() + "\n" + network?.Target)));
 
     static InputException Invalid() => new("Общий список не прошёл проверку.");
-    static InputException OtherOwner() => new("Список уже ведут на другом ПК. В настройках выберите «Из общей папки».");
+    static InputException OtherOwner() => new("Список уже ведут на другом ПК. Вернитесь на шаг «Команда» и выберите «Получать список из папки».");
 
     internal static SignedTeam Verify(ReadOnlySpan<byte> bytes)
     {

@@ -31,6 +31,28 @@ internal static partial class Program
         static MonitorSession Start(Loaded loaded, List<ProcessInfo> running, int index=1) =>
             new(loaded,(x,saved,_)=>Source(x,running,saved),index);
 
+        Run("First contact shows the real number of computers without trusting new peers or counting extra sessions twice", () =>
+        {
+            var p = Fixture(Mode.Shared);
+            var self = new Pulse(1,p.Installation,1,"Мира",p.PC,Epoch,Observation.Idle,[]);
+            var peer = new Pulse(1,Guid.NewGuid(),1,"Данил","Студия 2",Epoch,Observation.Active,[new(a.Key,Epoch,false)]);
+            var second = peer with {Session=2, State=Observation.Idle, Active=[]};
+            NodeView Live(Pulse pulse) => new(pulse.Node,pulse,true,"");
+            var first = StatusEngine.Calculate(p,local,[Live(self),Live(peer),Live(second)],Epoch);
+            Eq("На связи 2 из 2 ПК",first.Coverage);
+            Eq(1,first.Discovered); Eq(1,p.Expected.Count);
+            True(first.Rows.Any(r=>r.Kind==Availability.Busy && r.Employee=="Данил"));
+            p.Expected.Add(new(peer.Installation,peer.PC));
+            var known = StatusEngine.Calculate(p,local,[Live(self),Live(peer)],Epoch);
+            Eq("На связи 2 из 2 ПК",known.Coverage); Eq(0,known.Discovered);
+            var disconnected = StatusEngine.Calculate(p,local,[Live(self)],Epoch);
+            Eq("На связи 1 из 2 ПК",disconnected.Coverage); Eq(0,disconnected.Available);
+            var other = peer with { Installation=Guid.NewGuid() };
+            var partial = StatusEngine.Calculate(p,local,[Live(self),Live(other)],Epoch);
+            Eq("На связи 2 из 3 ПК",partial.Coverage); Eq(1,partial.Discovered);
+            Eq(0,partial.Available);
+        });
+
         Run("Existing profile approvals remain valid, default readers never publish and local modes have no team access", () =>
         {
             var folder = Folder("Выбор режима");

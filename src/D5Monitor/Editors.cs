@@ -247,36 +247,46 @@ internal sealed class DirectoryWindow : ThemedWindow
 internal sealed class ComputersWindow : ThemedWindow
 {
     readonly StackPanel _rows = Stack();
+    readonly StackPanel _ids = Stack();
     readonly TextBox _guid = Field("", "ID установки");
     readonly TextBox _label = Field("", "Имя ПК");
     readonly TextBlock _notice = Txt("", 13, "Amber");
     readonly Profile _p;
-    readonly IReadOnlyList<NodeView> _nodes;
+    readonly Dictionary<Guid, NodeView> _nodes;
     public List<Computer> Result { get; }
+
     public ComputersWindow(Window owner, Profile p, IReadOnlyList<NodeView> nodes)
-        : base("Ожидаемые компьютеры", 748, 520)
+        : base("Компьютеры", 676, 480)
     {
-        Owner = owner; _p = p; _nodes = nodes;
+        Owner = owner;
+        _p = p;
+        _nodes = nodes.Where(n => n.Last != null).OrderByDescending(n => n.Fresh)
+            .ThenByDescending(n => n.Last!.Updated).DistinctBy(n => n.Node.Installation)
+            .ToDictionary(n => n.Node.Installation);
         Result = [.. p.Expected];
-        var heading = Stack(Txt("Ожидаемые компьютеры", 21, "Ink", true),
-            Under(Hint("Для статуса «Свободен» нужны ответы всех ПК."), 5));
+        var heading = Stack(Txt(p.Shared ? "Компьютеры команды" : "Этот компьютер", 21, "Ink", true),
+            Under(Hint("Для статуса «Свободен» нужны ответы всех выбранных ПК."), 5));
+        var body = Stack(_rows);
         if (p.Shared)
-            heading.Children.Add(Under(Stack(Hint("ID этой установки"), CopyText(p.Installation.ToString()))));
-        var manual = Stack(Under(Hint("ID установки и имя ПК")),
-            Under(Columns((_guid, 1.7), (new Border { Child = _label, Margin = Gap() }, 1),
-                (new Border { Child = Small("Добавить", () =>
-                {
-                    if (!Guid.TryParse(_guid.Text, out var id) || id == Guid.Empty || !Names.Label(_label.Text.Trim()))
-                    { _notice.Text = "Проверьте ID и имя компьютера."; return; }
-                    Add(new(id, _label.Text.Trim()));
-                }), Margin = Gap() }, 0)), 6));
-        manual.Visibility = p.Shared ? Visibility.Visible : Visibility.Collapsed;
-        var nav = Pair(Row(Btn("Добавить этот ПК", () => Add(new(p.Installation, p.PC)))), Row(Btn("Отмена", Close, "Quiet"),
-            Btn("Сохранить", () => DialogResult = true, "Primary")));
-        Content = new Border { Padding = new(22), Child = Layout(heading, Under(Scroll(_rows)),
-            Stack(manual, Under(_notice, 5), Under(nav))) };
+        {
+            var manual = Stack(_ids, Under(Hint("ID установки и имя ПК")),
+                Under(Columns((_guid, 1.7), (new Border { Child = _label, Margin = Gap() }, 1),
+                    (new Border { Child = Small("Добавить", () =>
+                    {
+                        if (!Guid.TryParse(_guid.Text, out var id) || id == Guid.Empty || !Names.Label(_label.Text.Trim()))
+                        { _notice.Text = "Проверьте ID и имя компьютера."; return; }
+                        Add(new(id, _label.Text.Trim()));
+                    }), Margin = Gap() }, 0)), 6));
+            body.Children.Add(Details("Добавить по ID", "ManualComputer", manual));
+        }
+        var nav = Row(Btn("Отмена", Close, "Quiet"),
+            Id(Btn("Сохранить", () => DialogResult = true, "Primary"), "SaveComputers"));
+        nav.HorizontalAlignment = HorizontalAlignment.Right;
+        Content = new Border { Padding = new(22), Child = Layout(heading, Under(Scroll(body)),
+            Stack(Under(_notice, 5), Under(nav))) };
         Refresh();
     }
+
     void Add(Computer c)
     {
         if (Result.Any(n => n.Id == c.Id)) { _notice.Text = "Этот ПК уже в списке."; return; }
@@ -286,15 +296,29 @@ internal sealed class ComputersWindow : ThemedWindow
     void Refresh()
     {
         _rows.Children.Clear();
-        foreach (var c in Result)
+        _ids.Children.Clear();
+        void Line(Computer pc, bool known)
         {
-            var info = Stack(Txt(c.Name + (c.Id == _p.Installation ? " (этот ПК)" : ""), 14, "Ink", true), CopyText(c.Id.ToString()));
-            _rows.Children.Add(Under(Pair(info, Small("Исключить", () => { Result.Remove(c); Refresh(); })), 9));
+            bool self = pc.Id == _p.Installation;
+            var node = _nodes.GetValueOrDefault(pc.Id);
+            var info = Stack(Txt(pc.Name + (self ? "  ·  этот ПК" : ""), 15, "Ink", true));
+            if (node?.Last != null)
+                info.Children.Add(Under(Txt(node.Last.Employee + (node.Fresh ? "  ·  на связи" : "  ·  нет связи"),
+                    14, node.Fresh ? "Muted" : "Amber"), 3));
+            var action = known ? Small("Исключить", () => { Result.Remove(pc); _notice.Text = ""; Refresh(); }) :
+                Id(Small("Добавить", () => Add(pc)), "AddComputer-" + pc.Id.ToString("N"));
+            action.ToolTip = pc.Id.ToString();
+            _rows.Children.Add(Under(Pair(info, action), 12));
+            _ids.Children.Add(Under(Columns((Txt(pc.Name, 14), 1), (CopyText(pc.Id.ToString()), 2)), 6));
         }
-        if (Result.Count == 0) _rows.Children.Add(Under(Txt("Список пуст. Охват неполный.", 14, "Amber")));
+        foreach (var c in Result) Line(c, true);
+        if (Result.Count == 0) _rows.Children.Add(Under(Txt("Выберите хотя бы один ПК.", 14, "Amber")));
+        if (!Result.Any(c => c.Id == _p.Installation)) Line(new(_p.Installation, _p.PC), false);
         if (!_p.Shared) return;
-        foreach (var n in _nodes.Where(n => n.Last != null && Result.All(c => c.Id != n.Node.Installation)).DistinctBy(n => n.Node.Installation))
-            _rows.Children.Add(Under(Pair(Stack(Txt(n.Last!.PC + " (из папки обмена)", 14, "Blue"),
-                CopyText(n.Node.Installation.ToString())), Small("Добавить", () => Add(new(n.Node.Installation, n.Last.PC))))));
+        var found = _nodes.Values.Where(n => n.Node.Installation != _p.Installation &&
+            Result.All(c => c.Id != n.Node.Installation)).ToList();
+        if (found.Count == 0) return;
+        _rows.Children.Add(Under(Txt("Найдены в общей папке", 15, "Mint", true), 22));
+        foreach (var n in found) Line(new(n.Node.Installation, n.Last!.PC), false);
     }
 }

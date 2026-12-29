@@ -52,8 +52,11 @@ internal static partial class ReleaseSmoke
                     throw new Exception("Test team unavailable");
             }
             var initial = Start(rollback ? null : pointer);
+            bool hadSharedList = FileVersionInfo.GetVersionInfo(previous) is { FileMajorPart: > 1 } or
+                { FileMajorPart: 1, FileMinorPart: >= 4 };
             Wait("Old version opened the isolated profile", () => team
-                ? Named(initial,"Справочник пока пуст") != null && Named(initial,"render99") == null
+                ? (hadSharedList ? Named(initial,"render99") != null :
+                    Named(initial,"Справочник пока пуст") != null && Named(initial,"render99") == null)
                 : Find(initial, "DemoConflict") != null);
             Invoke(Find(initial, "Updates")!);
             string State() => $"{Find(initial, "UpdateTitle")?.Current.Name} {Find(initial, "UpdateDetail")?.Current.Name}";
@@ -92,7 +95,7 @@ internal static partial class ReleaseSmoke
                 }, 75);
             }
             Process? restarted = null;
-            Wait(team ? "Upgraded subscriber discovers the team without reconfiguring the 1.3 profile" :
+            Wait(team ? "Upgraded subscriber loads the team without reconfiguring the existing profile" :
                 "Relaunched app restored the same demo profile", () =>
             {
                 restarted ??= TestProcess(folder,helper:false);
