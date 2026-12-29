@@ -1,0 +1,9 @@
+MiniDumper::MiniDumper] pid : 9001
+InstallerVersion: 3.1.1.0758
+CVerifyToken::MessageHandleImp] verify token usrname: fixture@example.invalid
+[LoginDiag] d5VerifyToken send response to view.
+LoginFunction::OnVerifyResponse] OnVerifyResponse:goo.gle/debugonly
+username: "fixture@example.invalid"
+reponsedata: "{\"code\":0,\"success\":true,\"data\":{\"userId\":9000001}}"
+LoginFunction::OnVerifyResponse] RETURN CODE: 0 return msg: success
+TeamLock userId: 6 owner@example.invalid

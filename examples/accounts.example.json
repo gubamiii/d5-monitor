@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "accounts": [
+    { "key": "render-01", "name": "D5 — 01", "d5Id": "9000001", "enabled": true },
+    { "key": "render-02", "name": "D5 — 02", "d5Id": "9000002", "enabled": true },
+    { "key": "render-03", "name": "D5 — 03", "d5Id": "", "enabled": true },
+    { "key": "render-04", "name": "D5 — 04", "d5Id": "", "enabled": false }
+  ]
+}

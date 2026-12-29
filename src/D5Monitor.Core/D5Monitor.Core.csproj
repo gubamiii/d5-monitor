@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- DPAPI for the local user's approval of a profile. No external package. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <EmbeddedResource Include="UpdatePublicKey.txt" LogicalName="D5Monitor.UpdatePublicKey"/>
+    <InternalsVisibleTo Include="D5Monitor.Tests"/>
+    <InternalsVisibleTo Include="D5Monitor.UiTests"/>
+    <InternalsVisibleTo Include="D5Monitor"/>
+  </ItemGroup>
+</Project>

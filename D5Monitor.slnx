@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/D5Monitor.Core/D5Monitor.Core.csproj" />
+  <Project Path="src/D5Monitor/D5Monitor.csproj" />
+  <Project Path="tests/D5Monitor.Tests/D5Monitor.Tests.csproj" />
+  <Project Path="tests/D5Monitor.UiTests/D5Monitor.UiTests.csproj" />
+</Solution>

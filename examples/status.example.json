@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "installation": "f1111111-1111-4111-9111-111111111111",
+  "session": 1,
+  "employee": "Анна",
+  "pc": "Студия 01",
+  "updated": "2026-01-01T12:00:00+00:00",
+  "state": "Active",
+  "active": [
+    { "key": "render-01", "since": "2026-01-01T11:48:00+00:00", "observed": false }
+  ]
+}
